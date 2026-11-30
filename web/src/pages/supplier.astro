@@ -289,12 +289,24 @@ import App from '../layouts/App.astro';
         </div>
         <div><label class="label">Notes</label><textarea name="notes" class="input" rows="2">${esc(s.notes || '')}</textarea></div>
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="active" value="1" ${s.active ? 'checked' : ''} /> Active (shows on daily entry)</label>
-        <p class="text-xs text-muted">Commission and flower changes apply to new bills. Change an existing bill from its Bill settings.</p>`);
+        ${can('manager') && d.bills.length ? `<div><label class="label">Flower / commission change: existing bills</label>
+          <select name="bills_from" class="input">
+            <option value="">Only new bills (supplier changed what they bring)</option>
+            <option value="all">All ${d.bills.length} bills too (it was entered wrong)</option>
+            ${d.bills.map((b: any) => `<option value="${String(b.month).slice(0, 7)}">Bills from ${monthName(b.month)} onward</option>`).join('')}
+          </select>
+          <p class="text-xs text-muted mt-1">The flower changes on those bills, closed ones too, so reports and rates count them under the right flower. Amounts don't change. A new commission is put only on open bills; reopen a closed bill to change its commission.</p></div>`
+        : '<p class="text-xs text-muted">Commission and flower changes apply to new bills. Change an existing bill from its Bill settings.</p>'}`);
       if (v) await busy(btn, async () => {
         const r = await save('PATCH', `/suppliers/${id}`, {
           name: v.name, name_ur: v.name_ur || null, flower_id: Number(v.flower_id), commission_pct: Number(v.commission_pct),
-          phone: v.phone || null, place: v.place || null, notes: v.notes || null, active: !!v.active }, `${v.name}: details`);
-        if (!r.queued) toast('Saved');
+          phone: v.phone || null, place: v.place || null, notes: v.notes || null, active: !!v.active,
+          ...(v.bills_from ? { bills_from: v.bills_from } : {}) }, `${v.name}: details${v.bills_from ? ' (and existing bills)' : ''}`);
+        const ch = (r as any).result?.bills_changed;
+        if (r.queued) { /* shown as waiting */ } else if (ch) {
+          const parts = [`flower on ${ch.flower} bill(s)`, `commission on ${ch.commission} open bill(s)`];
+          toast(`Saved. Changed ${parts.join(', ')}` + (ch.commission_skipped_closed ? `; ${ch.commission_skipped_closed} closed bill(s) kept their commission` : ''));
+        } else toast('Saved');
         load();
       });
     }

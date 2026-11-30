@@ -435,3 +435,29 @@ def test_restore_from_a_device_copy(client):
     finally:
         with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
             admin.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+
+
+def test_change_supplier_flower_on_old_bills(client):
+    gulab = client.post("/flowers", json={"name": "FixGulab"}).json()
+    genda = client.post("/flowers", json={"name": "FixGenda"}).json()
+    s = client.post("/suppliers", json={"name": "Test Flower Fix", "flower_id": genda["id"]}).json()
+    oct_ = client.post("/bills", json={"supplier_id": s["id"], "month": "2026-10"}).json()
+    nov = client.post("/bills", json={"supplier_id": s["id"], "month": "2026-11"}).json()
+    client.put(f"/bills/{oct_['id']}/days/1", json={"weight": 2, "rate": 100})
+    assert client.post(f"/bills/{oct_['id']}/close", json={"paid_cash": 0, "advance_cut": 0}).status_code == 200
+
+    # Only from November: October keeps Genda.
+    r = client.patch(f"/suppliers/{s['id']}", json={"flower_id": gulab["id"], "bills_from": "2026-11"})
+    assert r.status_code == 200, r.text
+    assert r.json()["bills_changed"]["flower"] == 1
+    assert client.get(f"/bills/{oct_['id']}").json()["flower"]["id"] == genda["id"]
+    assert client.get(f"/bills/{nov['id']}").json()["flower"]["id"] == gulab["id"]
+
+    # All bills, closed ones too; commission only on open bills.
+    r = client.patch(f"/suppliers/{s['id']}", json={"flower_id": gulab["id"], "commission_pct": 0, "bills_from": "all"})
+    assert r.json()["bills_changed"] == {"flower": 1, "commission": 1, "commission_skipped_closed": 1}
+    old = client.get(f"/bills/{oct_['id']}").json()
+    assert old["flower"]["id"] == gulab["id"] and old["commission_pct"] == 10
+    assert client.get(f"/bills/{nov['id']}").json()["commission_pct"] == 0
+
+    assert client.patch(f"/suppliers/{s['id']}", json={"bills_from": "May"}).status_code == 422

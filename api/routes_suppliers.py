@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 import db
 from billing import advance_balance, as_num, bill_summaries
-from security import current_user, require
+from security import ROLE_RANK, current_user, require
 from util import get_or_404, insert_row, update_row
 
 router = APIRouter(tags=["suppliers"])
@@ -88,6 +88,10 @@ class SupplierIn(BaseModel):
 
 class SupplierChange(SupplierIn):
     name: str | None = Field(default=None, min_length=1)
+    # Also put the new flower / commission on bills already made: "all", or "YYYY-MM" for that month onward.
+    # The flower changes on every such bill (it does not change any money). The commission changes only on
+    # open bills, because a closed bill's settlement was worked out with the old commission.
+    bills_from: str | None = Field(default=None, pattern=r"^(all|\d{4}-\d{2})$")
 
 
 SUPPLIER_FIELDS = {"name", "name_ur", "phone", "place", "flower_id", "commission_pct", "notes", "active"}
@@ -245,9 +249,35 @@ def change_supplier(supplier_id: int, body: SupplierChange, user: dict = Depends
             if conn.execute("SELECT 1 FROM suppliers WHERE lower(name) = lower(%s) AND id <> %s",
                             (fields["name"], supplier_id)).fetchone():
                 raise HTTPException(400, "A supplier with that name already exists")
+        bills_from = fields.pop("bills_from", None)
+        if bills_from and ROLE_RANK[user["role"]] < ROLE_RANK["manager"]:
+            raise HTTPException(403, "Only a manager or the owner can change existing bills")
         row = update_row(conn, "suppliers", supplier_id, fields, SUPPLIER_FIELDS)
+        if bills_from:
+            row["bills_changed"] = _apply_to_bills(conn, supplier_id, fields, bills_from)
     row["commission_pct"] = as_num(row["commission_pct"])
     return row
+
+
+def _apply_to_bills(conn, supplier_id: int, fields: dict, bills_from: str) -> dict:
+    """Put the supplier's new flower / commission on their existing bills (from a month, or all)."""
+    where, args = "supplier_id = %s", [supplier_id]
+    if bills_from != "all":
+        where += " AND month >= %s"
+        args.append(f"{bills_from}-01")
+    done = {"flower": 0, "commission": 0, "commission_skipped_closed": 0}
+    if "flower_id" in fields:
+        done["flower"] = conn.execute(
+            f"UPDATE bills SET flower_id = %s WHERE {where} AND flower_id IS DISTINCT FROM %s",
+            (fields["flower_id"], *args, fields["flower_id"])).rowcount
+    if "commission_pct" in fields:
+        done["commission"] = conn.execute(
+            f"UPDATE bills SET commission_pct = %s WHERE {where} AND status = 'open' AND commission_pct <> %s",
+            (fields["commission_pct"], *args, fields["commission_pct"])).rowcount
+        done["commission_skipped_closed"] = conn.execute(
+            f"SELECT count(*) AS n FROM bills WHERE {where} AND status = 'closed' AND commission_pct <> %s",
+            (*args, fields["commission_pct"])).fetchone()["n"]
+    return done
 
 
 # ---------- advances ----------

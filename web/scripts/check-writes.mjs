@@ -184,6 +184,18 @@ ids = new Map([...ids, ...await scenario('reopen the closed month (next month op
   paths: [`/bills/${X.id}`, `/bills/${nextX}`, `/suppliers/${X.supplier_id}`, `/suppliers/${Y.supplier_id}`, `/bills?month=${AFTER}`],
 }))]);
 
+const otherFlower = T0.flowers.find((f) => f.id !== T0.suppliers.find((s) => s.id === X.supplier_id)?.flower_id) || flower;
+ids = new Map([...ids, ...await scenario('change the flower and commission on existing bills', () => ({
+  items: [
+    { kind: 'request', method: 'PATCH', path: `/suppliers/${X.supplier_id}`, body: { flower_id: otherFlower.id, bills_from: NEXT } },
+    { kind: 'request', method: 'PATCH', path: `/suppliers/${X.supplier_id}`, body: { flower_id: otherFlower.id, commission_pct: 7, bills_from: 'all' } },
+    { kind: 'request', method: 'PATCH', path: `/suppliers/${X.supplier_id}`, body: { bills_from: 'soon' } },
+  ],
+  expectRefused: [2],
+  paths: [`/bills/${X.id}`, `/bills/${nextX}`, `/suppliers/${X.supplier_id}`, `/bills?month=${lastMonth.slice(0, 7)}`, `/bills?month=${NEXT}`,
+    `/reports/month?month=${lastMonth.slice(0, 7)}`, '/reports/overview', `/reports/entries?date_from=${lastMonth.slice(0, 7)}-01&date_to=${NEXT}-28`],
+}))]);
+
 const sReal = ids.get(sTemp);
 ids = new Map([...ids, ...await scenario('investor, share, money in and out', () => ({
   items: [

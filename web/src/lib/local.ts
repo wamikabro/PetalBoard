@@ -857,6 +857,21 @@ class Writer {
   checkDay(bill: any, day: number) {
     if (!(day >= 1 && day <= daysIn(bill.month))) refuse(`Day must be between 1 and ${daysIn(bill.month)}`);
   }
+  /** PATCH /suppliers/{id} with bills_from: the new flower on every bill from that month, the commission on open ones. */
+  applyToBills(supplierId: number, f: any, from: string) {
+    const done = { flower: 0, commission: 0, commission_skipped_closed: 0 };
+    const bills = this.rows('bills').filter((b) => b.supplier_id === supplierId && (from === 'all' || ym(b.month) >= from));
+    for (const b of bills) {
+      const fields: any = {};
+      if (f.flower_id !== undefined && b.flower_id !== f.flower_id) { fields.flower_id = f.flower_id; done.flower++; }
+      if (f.commission_pct != null && Number(b.commission_pct) !== Number(f.commission_pct)) {
+        if (b.status === 'open') { fields.commission_pct = f.commission_pct; done.commission++; }
+        else done.commission_skipped_closed++;
+      }
+      if (Object.keys(fields).length) this.update('bills', b, fields);
+    }
+    return done;
+  }
   ensureBill(supplierId: number, month: string, id?: number | null) {
     const have = this.rows('bills').find((b) => b.supplier_id === supplierId && b.month === month);
     if (have) return have;
@@ -936,7 +951,10 @@ class Writer {
       const f: any = nonNull(pick(b, ['name', 'name_ur', 'phone', 'place', 'flower_id', 'commission_pct', 'notes', 'active']));
       if (f.name) { f.name = String(f.name).trim(); this.uniqueName('suppliers', f.name, s.id, 'A supplier with that name already exists'); }
       if (!Object.keys(f).length) refuse('Nothing to change');
-      return this.update('suppliers', s, f);
+      const from = b.bills_from;
+      if (from != null && !/^(all|\d{4}-\d{2})$/.test(from)) refuse('bills_from must be "all" or YYYY-MM');
+      const row = this.update('suppliers', s, f);
+      return from ? { ...row, bills_changed: this.applyToBills(s.id, f, from) } : row;
     }
     if (is('POST', /^\/suppliers\/(-?\d+)\/advances$/)) {
       this.find('suppliers', id());
