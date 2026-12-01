@@ -37,11 +37,12 @@ type Saved = {
   paper: PaperId;
   form: Four | null;    // measured on a blank form: top, bottom, left, right (mm from the paper's top / left edge)
   printer: Four | null; // measured on the measuring page: A, B, C, D (mm)
-  dx: number; dy: number;
+  dx: number; dy: number; // move right / down (mm)
+  sx: number; sy: number; // width / height (%), from the page's top-left corner
 };
 
 function load(): Saved {
-  const empty: Saved = { paper: 'new', form: null, printer: null, dx: 0, dy: 0 };
+  const empty: Saved = { paper: 'new', form: null, printer: null, dx: 0, dy: 0, sx: 100, sy: 100 };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (raw && raw.paper in PAPERS) return { ...empty, ...raw };
@@ -80,8 +81,8 @@ export function placement(s: Saved = load()): Placement {
   const f = paperFit(s), pr = printerFit(s);
   // wanted on paper: f.d + f.s * px * mm/px + shift; the PDF point that the printer puts there:
   return {
-    ax: (f.dx + s.dx - pr.ox) / pr.kx, kx: (f.sx * PX_MM_X) / pr.kx,
-    ay: (f.dy + s.dy - pr.oy) / pr.ky, ky: (f.sy * PX_MM_Y) / pr.ky,
+    ax: (f.dx + s.dx - pr.ox) / pr.kx, kx: (f.sx * (s.sx / 100) * PX_MM_X) / pr.kx,
+    ay: (f.dy + s.dy - pr.oy) / pr.ky, ky: (f.sy * (s.sy / 100) * PX_MM_Y) / pr.ky,
   };
 }
 
@@ -92,14 +93,14 @@ export function applyPrintCalibration(s: Saved = load()) {
   const root = document.documentElement;
   root.style.setProperty('--blank-dx', `${(f.dx + s.dx).toFixed(2)}mm`);
   root.style.setProperty('--blank-dy', `${(f.dy + s.dy).toFixed(2)}mm`);
-  root.style.setProperty('--blank-sx', String(f.sx));
-  root.style.setProperty('--blank-sy', String(f.sy));
+  root.style.setProperty('--blank-sx', String(f.sx * s.sx / 100));
+  root.style.setProperty('--blank-sy', String(f.sy * s.sy / 100));
 }
 
 const phone = () => matchMedia('(pointer: coarse)').matches;
 const PRINT_HINT = () => phone()
-  ? 'Tap <b>Print / share</b>, then <b>Print</b>. If the numbers miss the boxes, do the ruler steps in <b>Print position</b> once.'
-  : 'Open it and print at <b>Actual size</b> (scale 100%), not “Fit”. If the numbers miss the boxes, do the ruler steps in <b>Print position</b> once.';
+  ? 'Tap <b>Print / share</b>, then <b>Print</b>. If the numbers miss the boxes, move them in <b>Print position</b>.'
+  : 'Open it and print at <b>Actual size</b> (scale 100%), not “Fit”. If the numbers miss the boxes, move them in <b>Print position</b>.';
 
 const fileName = (bills: Bill[]) => {
   const months = [...new Set(bills.map((b) => b.month))].join(', ');
@@ -126,7 +127,7 @@ export async function printBills(bills: Bill[], withDesign = false, boxes = fals
 }
 
 /** Note shown above the sheet on screen (never printed). */
-export const PRINT_NOTE = `<p class="no-print text-xs text-muted mb-2">🖨 <b>Print</b> makes a PDF with <b>only the numbers</b> (not the form design), to print on your blank bills. The first time on a phone or printer, do the two ruler steps in <b>Print position</b>.</p>`;
+export const PRINT_NOTE = `<p class="no-print text-xs text-muted mb-2">🖨 <b>Print</b> makes a PDF with <b>only the numbers</b> (not the form design), to print on your blank bills. If they land off the boxes, move them in <b>Print position</b>.</p>`;
 
 const numInput = (name: string, label: string, v: number | undefined) =>
   `<div><label class="label">${label}</label><input name="${name}" class="input" type="number" inputmode="decimal" step="0.5" min="0" max="300" value="${v ?? ''}" /></div>`;
@@ -140,28 +141,27 @@ export async function adjustPrintPosition(bills: Bill[]) {
   const [T, Bo, L, R] = s.form || [];
   const asked = dialog('Print position', `
     <div><label class="label">Blank forms in the printer</label><select name="paper" class="input">${opts}</select></div>
-
-    <div class="border-t border-line pt-3 space-y-2">
-      <p class="text-sm font-semibold">1. This phone/computer and printer (once)</p>
-      <p class="text-sm text-muted"><button type="button" class="btn-ghost !py-1" data-cal>Print the measuring page</button> on plain paper. With a ruler, measure in mm from the paper's <b>left edge</b> to lines A and B, and from the <b>top edge</b> to lines C and D. Leave empty if not measured.</p>
-      <div class="grid grid-cols-4 gap-2">${numInput('a', 'A', A)}${numInput('b', 'B', B)}${numInput('c', 'C', C)}${numInput('d', 'D', D)}</div>
+    <p class="text-sm text-muted">If the numbers land off the boxes, move them here. One row is about 6 mm: numbers one row too low → Move down −6. This device remembers it.</p>
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="label">Move right (mm)</label><input name="dx" class="input" type="number" step="0.5" value="${s.dx}" /></div>
+      <div><label class="label">Move down (mm)</label><input name="dy" class="input" type="number" step="0.5" value="${s.dy}" /></div>
+      <div><label class="label">Width (%)</label><input name="sx" class="input" type="number" step="0.5" min="70" max="130" value="${s.sx}" /></div>
+      <div><label class="label">Height (%)</label><input name="sy" class="input" type="number" step="0.5" min="70" max="130" value="${s.sy}" /></div>
     </div>
+    <p class="text-xs text-muted">Negative numbers move left / up. Width or height above 100 spreads the numbers further apart.</p>
+    <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="boxes" /> Test print: also draw the box outlines (print on plain paper and hold it against a blank form)</label>
 
-    <div class="border-t border-line pt-3 space-y-2">
-      <p class="text-sm font-semibold">2. The blank forms (once per batch, for “Measured with a ruler”)</p>
-      <p class="text-sm text-muted">On a blank form, in mm: from the <b>top edge</b> of the paper to the line above row 1 and to the line under row 31; from the <b>left edge</b> to the left line of the خرچہ column and to the line on the right of the وزن column.</p>
-      <div class="grid grid-cols-2 gap-2">${numInput('ft', 'Top → above row 1', T)}${numInput('fb', 'Top → under row 31', Bo)}${numInput('fl', 'Left → خرچہ left line', L)}${numInput('fr', 'Left → line right of وزن', R)}</div>
-    </div>
-
-    <div class="border-t border-line pt-3 space-y-2">
-      <p class="text-sm font-semibold">3. Still a little off? (optional)</p>
-      <div class="grid grid-cols-2 gap-3">
-        <div><label class="label">Move right (mm)</label><input name="dx" class="input" type="number" step="0.5" value="${s.dx}" /></div>
-        <div><label class="label">Move down (mm)</label><input name="dy" class="input" type="number" step="0.5" value="${s.dy}" /></div>
+    <details class="border-t border-line pt-3" ${s.printer || s.form ? 'open' : ''}>
+      <summary class="text-sm font-semibold cursor-pointer">Measure with a ruler instead (optional)</summary>
+      <div class="space-y-3 pt-2">
+        <p class="text-sm font-semibold">This phone/computer and printer</p>
+        <p class="text-sm text-muted"><button type="button" class="btn-ghost !py-1" data-cal>Print the measuring page</button> on plain paper. With a ruler, measure in mm from the paper's <b>left edge</b> to lines A and B, and from the <b>top edge</b> to lines C and D. Leave empty if not measured.</p>
+        <div class="grid grid-cols-4 gap-2">${numInput('a', 'A', A)}${numInput('b', 'B', B)}${numInput('c', 'C', C)}${numInput('d', 'D', D)}</div>
+        <p class="text-sm font-semibold">The blank forms (for “Measured with a ruler” above)</p>
+        <p class="text-sm text-muted">On a blank form, in mm: from the <b>top edge</b> of the paper to the line above row 1 and to the line under row 31; from the <b>left edge</b> to the left line of the خرچہ column and to the line on the right of the وزن column.</p>
+        <div class="grid grid-cols-2 gap-2">${numInput('ft', 'Top → above row 1', T)}${numInput('fb', 'Top → under row 31', Bo)}${numInput('fl', 'Left → خرچہ left line', L)}${numInput('fr', 'Left → line right of وزن', R)}</div>
       </div>
-      <p class="text-xs text-muted">Negative numbers move left / up.</p>
-    </div>
-    <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="boxes" /> Test print: also draw the box outlines (print on plain paper and hold it against a blank form)</label>`, 'Save and print');
+    </details>`, 'Save and print');
   document.querySelector<HTMLButtonElement>('[data-cal]')?.addEventListener('click', async () => {
     try { offerPdf(await calibrationPdf(), 'Printer measuring page.pdf', `${PRINT_HINT().split('. If')[0]}. Print it the same way as the bills.`); }
     catch (e: any) { toast(e?.message || 'Could not make the PDF', 'error'); }
@@ -176,7 +176,8 @@ export async function adjustPrintPosition(bills: Bill[]) {
   };
   const printer = four(['a', 'b', 'c', 'd']);
   const form = four(['ft', 'fb', 'fl', 'fr']);
-  const next: Saved = { ...s, paper: (v.paper in PAPERS ? v.paper : s.paper) as PaperId, dx: Number(v.dx) || 0, dy: Number(v.dy) || 0 };
+  const next: Saved = { ...s, paper: (v.paper in PAPERS ? v.paper : s.paper) as PaperId, dx: Number(v.dx) || 0, dy: Number(v.dy) || 0,
+    sx: Math.min(130, Math.max(70, Number(v.sx) || 100)), sy: Math.min(130, Math.max(70, Number(v.sy) || 100)) };
   // A measurement that would mean the printer or form is more than 15% off is a misread ruler or a swapped box.
   const sane = (k: number) => k > 0.85 && k < 1.15;
   if (printer === 'bad') return toast('Fill all four of A, B, C and D (or none).', 'error');
