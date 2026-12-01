@@ -367,9 +367,9 @@ import App from '../layouts/App.astro';
     }
     const btn = el.closest<HTMLButtonElement>('button');
     if (!btn) return;
-    if (btn.id === 'print') printBills();
-    if (btn.id === 'print-full') printBills(true);
-    if (btn.id === 'print-adjust') adjustPrintPosition();
+    if (btn.id === 'print') await busy(btn, () => printBills([bill]));
+    if (btn.id === 'print-full') printBills([bill], true);
+    if (btn.id === 'print-adjust') adjustPrintPosition([bill]);
     if (btn.id === 'reopen') {
       const ok = await dialog('Reopen this bill?', '<p class="text-sm text-muted">The settlement is removed and next month\'s opening balance goes back to zero until you close it again.</p>', 'Reopen');
       if (ok) await busy(btn, async () => {

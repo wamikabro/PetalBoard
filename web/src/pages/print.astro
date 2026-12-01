@@ -16,7 +16,7 @@ import App from '../layouts/App.astro';
       <button class="btn-primary" id="print">Print</button>
     </div>
   </div>
-  <p class="no-print text-xs text-muted mb-4">🖨 <b>Print</b> sends <b>only the numbers</b> (not the form design), one bill per page, to print on your blank bills: in the print window choose margins “None” and scale 100%. <b>With design / PDF</b> prints the full form; choose “Save as PDF” there to get one PDF.</p>
+  <p class="no-print text-xs text-muted mb-4">🖨 <b>Print</b> makes a PDF with <b>only the numbers</b> (not the form design), one bill per page, to print on your blank bills. The first time on a phone or printer, do the ruler steps in <b>Print position</b>. <b>With design / PDF</b> prints the full form; choose “Save as PDF” there to get one PDF.</p>
   <div id="sheets" class="space-y-8 print:space-y-0"><p class="text-muted text-sm">Loading…</p></div>
 </App>
 
@@ -25,17 +25,19 @@ import App from '../layouts/App.astro';
   import { printBills, adjustPrintPosition, applyPrintCalibration } from '../lib/blankprint';
   import { billSheetHtml } from '../lib/billsheet';
   import { esc, monthName } from '../lib/format';
-  import { qp } from '../lib/ui';
+  import { qp, busy } from '../lib/ui';
 
   const month = qp('month');
   const ids = (qp('ids') || '').split(',').filter(Boolean).map(Number);
   const box = document.getElementById('sheets')!;
   let full: any[] = [];
   let settings: any;
+  let shown: any[] = [];
 
   function render() {
     const which = (document.getElementById('which') as HTMLSelectElement).value;
     const list = full.filter((b) => which === 'all' || (which === 'supplied' ? b.totals.total > 0 : which === 'neg' ? b.totals.final < 0 : b.totals.final > 0));
+    shown = list;
     box.innerHTML = list.map((b) => `<div class="print-page">${billSheetHtml(b, settings)}</div>`).join('') || '<p class="text-muted">No bills.</p>';
     document.getElementById('count')!.textContent = `${list.length} bill(s)`;
   }
@@ -61,8 +63,9 @@ import App from '../layouts/App.astro';
     }
   })();
   document.getElementById('which')!.addEventListener('change', render);
-  document.getElementById('print')!.addEventListener('click', () => printBills());
-  document.getElementById('print-full')!.addEventListener('click', () => printBills(true));
-  document.getElementById('print-adjust')!.addEventListener('click', () => adjustPrintPosition());
+  const printBtn = document.getElementById('print') as HTMLButtonElement;
+  printBtn.addEventListener('click', () => busy(printBtn, () => printBills(shown)));
+  document.getElementById('print-full')!.addEventListener('click', () => printBills(shown, true));
+  document.getElementById('print-adjust')!.addEventListener('click', () => adjustPrintPosition(shown));
   applyPrintCalibration();
 </script>

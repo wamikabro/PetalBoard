@@ -54,16 +54,27 @@ const BOX = {
 } as const;
 
 const pct = (v: number, of: number) => `${((v / of) * 100).toFixed(3)}%`;
-function at([x0, y0, x1, y1]: readonly number[], html: string, cls = '') {
-  return `<div class="bs-at ${cls}" style="left:${pct(x0, W)};top:${pct(y0, H)};width:${pct(x1 - x0, W)};height:${pct(y1 - y0, H)}">${html}</div>`;
-}
-const ink = (s: string, cls = '') => (s ? `<span class="bs-ink ${cls}">${s}</span>` : '');
 
-function kharchaText(d: Day, opening: number): string {
-  const parts: string[] = [];
-  if (d.day === 1 && opening > 0) parts.push(plain(opening));
-  for (const k of d.kharcha) parts.push(plain(k.amount) + (k.tag ? `<sup>${esc(k.tag)}</sup>` : ''));
-  return parts.join('+');
+/** What is written on the sheet, independent of how it is drawn: the screen (HTML) and the print PDF
+ *  (lib/pdfprint.ts) both draw these cells. Positions are form-image pixels. */
+export type Seg = { t: string; sup?: boolean };
+export type InkKind = '' | 'bs-ur' | 'bs-small' | 'bs-big';
+export type Ink = { segs: Seg[]; kind: InkKind };
+export type Cell = { box: readonly number[]; inks: Ink[]; cls: '' | 'bs-line' | 'bs-off' | 'bs-flag' };
+export const SHEET = { W, H, ROW_LINES, COLS, BOX };
+
+const ink = (t: string, kind: InkKind = ''): Ink[] => (t ? [{ segs: [{ t }], kind }] : []);
+const cell = (box: readonly number[], inks: Ink[], cls: Cell['cls'] = ''): Cell => ({ box, inks, cls });
+
+function kharchaSegs(d: Day, opening: number): Seg[] {
+  const segs: Seg[] = [];
+  const add = (t: string) => { if (segs.length) segs.push({ t: '+' }); segs.push({ t }); };
+  if (d.day === 1 && opening > 0) add(plain(opening));
+  for (const k of d.kharcha) {
+    add(plain(k.amount));
+    if (k.tag) segs.push({ t: k.tag, sup: true });
+  }
+  return segs;
 }
 
 /** Final total written the way the shop writes it: "2641/=" or "-23931". */
@@ -78,47 +89,59 @@ function settlementNote(bill: Bill): string {
   return bits.join(' · ') || 'Settled';
 }
 
-export function billSheetHtml(bill: Bill, _s?: Settings): string {
+export function billCells(bill: Bill): Cell[] {
   const [y, m] = bill.month.split('-').map(Number);
   const daysInMonth = new Date(y, m, 0).getDate();
   const t = bill.totals;
-  const parts: string[] = [];
+  const cells: Cell[] = [];
 
   // "Ajaz (Genda)" is written on paper as "Ajaz" with the flower beside it.
   const paperName = bill.flower?.name_ur ? bill.supplier.name.replace(/\s*\([^)]*\)\s*$/, '') : bill.supplier.name;
-  parts.push(at(BOX.name, `${ink(esc(paperName))}${bill.flower?.name_ur ? ink(esc(bill.flower.name_ur), 'bs-ur') : ''}`, 'bs-line'));
-  parts.push(at(BOX.month, ink(`${MONTH_SHORT[m - 1]} ${y}`), 'bs-line'));
+  cells.push(cell(BOX.name, [...ink(paperName), ...ink(bill.flower?.name_ur || '', 'bs-ur')], 'bs-line'));
+  cells.push(cell(BOX.month, ink(`${MONTH_SHORT[m - 1]} ${y}`), 'bs-line'));
 
   for (let day = 1; day <= 31; day++) {
     const top = ROW_LINES[day - 1], bottom = ROW_LINES[day];
     if (day > daysInMonth) {
-      parts.push(at([COLS.kharcha[0], top, COLS.weight[1], bottom], '', 'bs-off'));
+      cells.push(cell([COLS.kharcha[0], top, COLS.weight[1], bottom], [], 'bs-off'));
       continue;
     }
     const d = bill.days[day - 1];
     if (!d) continue;
     const supplied = d.weight !== null || d.amount !== null;
     if (supplied) {
-      parts.push(at([COLS.weight[0], top, COLS.weight[1], bottom], ink(kg(d.weight))));
-      parts.push(at([COLS.rate[0], top, COLS.rate[1], bottom], ink(plain(d.rate))));
-      parts.push(at([COLS.amount[0], top, COLS.amount[1], bottom], ink(plain(d.amount)), d.mismatch !== undefined ? 'bs-flag' : ''));
+      cells.push(cell([COLS.weight[0], top, COLS.weight[1], bottom], ink(kg(d.weight))));
+      cells.push(cell([COLS.rate[0], top, COLS.rate[1], bottom], ink(plain(d.rate))));
+      cells.push(cell([COLS.amount[0], top, COLS.amount[1], bottom], ink(plain(d.amount)), d.mismatch !== undefined ? 'bs-flag' : ''));
     }
-    const kh = kharchaText(d, bill.opening_due);
-    if (kh) parts.push(at([COLS.kharcha[0], top, COLS.kharcha[1], bottom], ink(kh, kh.replace(/<[^>]+>/g, '').length > 9 ? 'bs-small' : '')));
+    const kh = kharchaSegs(d, bill.opening_due);
+    if (kh.length) {
+      const len = kh.map((g) => g.t).join('').length;
+      cells.push(cell([COLS.kharcha[0], top, COLS.kharcha[1], bottom], [{ segs: kh, kind: len > 9 ? 'bs-small' : '' }]));
+    }
   }
 
   const commission = bill.commission_pct > 0;
-  if (bill.advance_balance) parts.push(at(BOX.advance, ink(num(bill.advance_balance))));
-  parts.push(at(BOX.total, ink(num(t.total))));
+  if (bill.advance_balance) cells.push(cell(BOX.advance, ink(num(bill.advance_balance))));
+  cells.push(cell(BOX.total, ink(num(t.total))));
   if (commission) {
-    parts.push(at(BOX.commission, ink(num(t.commission))));
-    parts.push(at(BOX.net, ink(num(t.net))));
+    cells.push(cell(BOX.commission, ink(num(t.commission))));
+    cells.push(cell(BOX.net, ink(num(t.net))));
   }
   const kharchaAll = t.kharcha + Math.max(t.opening_due, 0);
-  if (kharchaAll) parts.push(at(BOX.kharcha, ink(num(kharchaAll))));
-  parts.push(at(BOX.final, ink(finalText(t.final), 'bs-big')));
-  if (bill.status === 'closed') parts.push(at(BOX.settle, ink(settlementNote(bill), 'bs-small')));
+  if (kharchaAll) cells.push(cell(BOX.kharcha, ink(num(kharchaAll))));
+  cells.push(cell(BOX.final, ink(finalText(t.final), 'bs-big')));
+  if (bill.status === 'closed') cells.push(cell(BOX.settle, ink(settlementNote(bill), 'bs-small')));
+  return cells;
+}
 
+const inkHtml = (k: Ink) =>
+  `<span class="bs-ink ${k.kind}">${k.segs.map((g) => (g.sup ? `<sup>${esc(g.t)}</sup>` : esc(g.t))).join('')}</span>`;
+
+export function billSheetHtml(bill: Bill, _s?: Settings): string {
+  const [y, m] = bill.month.split('-').map(Number);
+  const parts = billCells(bill).map(({ box: [x0, y0, x1, y1], inks, cls }) =>
+    `<div class="bs-at ${cls}" style="left:${pct(x0, W)};top:${pct(y0, H)};width:${pct(x1 - x0, W)};height:${pct(y1 - y0, H)}">${inks.map(inkHtml).join('')}</div>`);
   return `
 <article class="bs-sheet" aria-label="Bill for ${esc(bill.supplier.name)}, ${MONTH_SHORT[m - 1]} ${y}">
   <img class="bs-form" src="${FORM_IMAGE}" alt="" />
