@@ -18,9 +18,11 @@ const OLD_KEY = 'petalboard.blankPrint';
 /** Where the form design sits on each batch of printed blank forms: shift (mm) and size (fraction) of the
  *  1132 x 1600 design laid over a 210 x 297 mm page. */
 const PAPERS = {
-  // The second batch (Dec 2026) was printed by another shop: the design is 98.3% as wide and 94.5% as tall
-  // as the page, and starts 1.4 mm right and 12.6 mm down. Measured from photos of a printed form.
-  new: { label: 'New forms (from Dec 2026)', dx: 1.4, dy: 12.6, sx: 0.983, sy: 0.945 },
+  // The second batch (Dec 2026) was printed by another shop: the design is 97.6% as wide and 93.9% as tall
+  // as the page, and starts 3.1 mm right and 18.7 mm down (its bottom runs off the paper). Measured from an
+  // iPhone scan of a blank form (31 row lines and 6 column lines, fit within 0.3 mm). The earlier guess from
+  // photos (12.6 mm down) put every number about one row too high.
+  new: { label: 'New forms (from Dec 2026)', dx: 3.1, dy: 18.7, sx: 0.976, sy: 0.939 },
   // The first batch: the design fills the page.
   old: { label: 'First forms (design fills the page)', dx: 0, dy: 0, sx: 1, sy: 1 },
   measured: { label: 'Measured with a ruler (below)', dx: 0, dy: 0, sx: 1, sy: 1 },
