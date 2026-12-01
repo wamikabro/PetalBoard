@@ -1,11 +1,12 @@
 // Renders a bill on the shop's own printed form (web/public/bill/empty-bill.jpg), writing the entries
 // into its boxes the way they were written by hand. Used by the bill page and "print all bills".
-// Styles: src/styles/billsheet.css. Box positions are measured on the 1132 x 1600 px form image.
+// Styles: src/styles/billsheet.css. Box positions are measured on the 1240 x 1754 px form image, which is an
+// iPhone scan of a blank form from the Dec 2026 print shop ("Blank bill.pdf"), so the image is the whole A4 sheet.
 import { esc, kg, num } from './format';
 
 export const FORM_IMAGE = '/bill/empty-bill.jpg';
-const W = 1132;
-const H = 1600;
+const W = 1240;
+const H = 1754;
 
 /** Day cells are written plain on paper: 1105, not 1,105. */
 const plain = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v));
@@ -36,21 +37,21 @@ export type Bill = {
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // ---- measured on the form image (pixels) ----
-// Day rows: row k runs from ROW_LINES[k-1] to ROW_LINES[k].
-const ROW_LINES = [389, 426, 462, 497, 532, 568, 603, 638, 673, 708, 742, 776, 811, 846, 882, 916, 951, 986, 1020, 1055,
-  1090, 1124, 1158, 1192, 1226, 1259, 1292, 1326, 1359, 1392, 1427, 1464];
-// Columns left to right: kharcha | amount | rate | weight | (printed day number)
-const COLS = { kharcha: [382, 514], amount: [514, 652], rate: [652, 798], weight: [798, 936] } as const;
+// Day rows: row k runs from ROW_LINES[k-1] to ROW_LINES[k]. Row 1 is taller on the paper too.
+const ROW_LINES = [506, 548, 585, 622, 659, 695, 731, 767, 803, 839, 874, 909, 946, 981, 1018, 1053, 1089, 1125, 1160, 1195,
+  1230, 1266, 1301, 1336, 1371, 1405, 1440, 1474, 1509, 1544, 1579, 1618];
+// Columns left to right: kharcha | amount | rate | weight | (printed day number, up to 1181)
+const COLS = { kharcha: [427, 568], amount: [568, 715], rate: [715, 872], weight: [872, 1020] } as const;
 const BOX = {
-  name: [420, 236, 1010, 282],        // on the line after نام
-  month: [60, 236, 310, 282],         // on the line after تاریخ
-  advance: [46, 724, 262, 778],       // ایڈوانس box
-  total: [42, 790, 262, 854],         // ٹوٹل رقم
-  commission: [42, 854, 262, 908],    // کمیشن
-  net: [42, 908, 262, 960],           // رقم
-  kharcha: [42, 960, 262, 1016],      // خرچہ
-  final: [50, 1392, 262, 1460],       // ٹوٹل box
-  settle: [40, 1468, 365, 1500],      // under the ٹوٹل box (closed bills)
+  name: [458, 345, 1105, 392],        // on the line after نام
+  month: [78, 345, 357, 392],         // on the line after تاریخ
+  advance: [62, 854, 296, 913],       // ایڈوانس box, left of the label
+  total: [60, 924, 300, 989],         // ٹوٹل رقم
+  commission: [60, 989, 300, 1044],   // کمیشن
+  net: [60, 1044, 300, 1098],         // رقم
+  kharcha: [60, 1098, 300, 1155],     // خرچہ
+  final: [66, 1541, 298, 1615],       // white part of the ٹوٹل box
+  settle: [40, 1621, 420, 1656],      // under the ٹوٹل box (closed bills), above the signature line
 } as const;
 
 const pct = (v: number, of: number) => `${((v / of) * 100).toFixed(3)}%`;

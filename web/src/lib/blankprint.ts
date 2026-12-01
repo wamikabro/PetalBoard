@@ -16,20 +16,18 @@ const KEY = 'petalboard.print';
 const OLD_KEY = 'petalboard.blankPrint';
 
 /** Where the form design sits on each batch of printed blank forms: shift (mm) and size (fraction) of the
- *  1132 x 1600 design laid over a 210 x 297 mm page. */
+ *  form image (lib/billsheet.ts) laid over a 210 x 297 mm page. */
 const PAPERS = {
-  // The second batch (Dec 2026) was printed by another shop: the design is 97.6% as wide and 93.9% as tall
-  // as the page, and starts 3.1 mm right and 18.7 mm down (its bottom runs off the paper). Measured from an
-  // iPhone scan of a blank form (31 row lines and 6 column lines, fit within 0.3 mm). The earlier guess from
-  // photos (12.6 mm down) put every number about one row too high.
-  new: { label: 'New forms (from Dec 2026)', dx: 3.1, dy: 18.7, sx: 0.976, sy: 0.939 },
-  // The first batch: the design fills the page.
-  old: { label: 'First forms (design fills the page)', dx: 0, dy: 0, sx: 1, sy: 1 },
+  // The Dec 2026 forms: the form image is a scan of one of them, so it is the page itself.
+  new: { label: 'New forms (from Dec 2026)', dx: 0, dy: 0, sx: 1, sy: 1 },
+  // The first batch (older design, filling the page). Against the new design its table sits 3.1 mm further
+  // left and 18.7 mm higher and is 2.4% / 6.1% bigger (fit of 31 row and 6 column lines, within 0.3 mm).
+  old: { label: 'First forms (older design)', dx: -3.18, dy: -19.91, sx: 1.0246, sy: 1.065 },
   measured: { label: 'Measured with a ruler (below)', dx: 0, dy: 0, sx: 1, sy: 1 },
 } as const;
 type PaperId = keyof typeof PAPERS;
 
-const PX_MM_X = MM_W / SHEET.W, PX_MM_Y = MM_H / SHEET.H; // form image px -> mm when the design fills the page
+const PX_MM_X = MM_W / SHEET.W, PX_MM_Y = MM_H / SHEET.H; // form image px -> mm on the page
 // Lines of the blank form to measure (image px): the top line of row 1, the bottom line of row 31,
 // the left line of the خرچہ column and the line between وزن and تاریخ.
 const FORM_MARKS = { top: SHEET.ROW_LINES[0], bottom: SHEET.ROW_LINES[31], left: SHEET.COLS.kharcha[0], right: SHEET.COLS.weight[1] };
@@ -192,7 +190,7 @@ export async function adjustPrintPosition(bills: Bill[]) {
   if (form) {
     const [t, b, l, r] = form;
     if (!sane((b - t) / ((FORM_MARKS.bottom - FORM_MARKS.top) * PX_MM_Y)) || !sane((r - l) / ((FORM_MARKS.right - FORM_MARKS.left) * PX_MM_X)))
-      return toast('The form measurements look wrong: row 1 to row 31 is about 190 mm, خرچہ to تاریخ about 100 mm.', 'error');
+      return toast('The form measurements look wrong: row 1 to row 31 is about 188 mm, خرچہ to تاریخ about 100 mm.', 'error');
   }
   next.form = form;
   if (next.paper === 'measured' && !next.form) return toast('For “Measured with a ruler”, fill the four form measurements.', 'error');
