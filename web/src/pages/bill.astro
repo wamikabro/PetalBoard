@@ -161,6 +161,7 @@ import App from '../layouts/App.astro';
         <button class="btn-ghost" id="print"><svg viewBox="0 0 24 24" class="w-4 h-4 fill-current"><path d="M19 8H5a3 3 0 0 0-3 3v6h4v4h12v-4h4v-6a3 3 0 0 0-3-3zm-3 11H8v-5h8zm3-7a1 1 0 1 1 1-1 1 1 0 0 1-1 1zm-1-9H6v4h12z"/></svg>Print</button>
         <button class="btn-ghost" id="print-full" title="Print or save a PDF with the form design">With design / PDF</button>
         <button class="btn-ghost" id="print-adjust" title="Move the printed numbers to fit your blank forms">Print position</button>
+        ${can('manager') ? `<a class="btn-ghost" href="/reports?view=edits&bill=${bill.id}" title="Who changed what on this bill">History</a>` : ''}
         ${can('manager') ? (locked
           ? `<button class="btn-ghost" id="reopen">Reopen</button>`
           : `<button class="btn-ghost" id="settings-btn">Bill settings</button><button class="btn-primary" id="close">Close month</button>`) : ''}

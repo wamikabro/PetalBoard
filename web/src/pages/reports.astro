@@ -8,6 +8,7 @@ import App from '../layouts/App.astro';
       <div class="flex rounded-lg border border-line overflow-hidden text-sm no-print" id="views">
         <button data-view="entries" class="px-3 py-2">Purchases</button>
         <button data-view="balances" class="px-3 py-2 border-l border-line">Who owes whom</button>
+        <button data-view="edits" class="px-3 py-2 border-l border-line hidden" id="v-edits" title="Who changed what">Changes</button>
       </div>
     </div>
 
@@ -16,11 +17,12 @@ import App from '../layouts/App.astro';
         <div><label class="label" for="from">From</label><input type="date" id="from" class="input" /></div>
         <div><label class="label" for="to">To</label><input type="date" id="to" class="input" /></div>
         <div><label class="label" for="sup">Supplier</label><select id="sup" class="input"><option value="">All</option></select></div>
-        <div><label class="label" for="flower">Flower</label><select id="flower" class="input"><option value="">All</option></select></div>
-        <div><label class="label" for="group">Show</label>
+        <div id="w-flower"><label class="label" for="flower">Flower</label><select id="flower" class="input"><option value="">All</option></select></div>
+        <div id="w-group"><label class="label" for="group">Show</label>
           <select id="group" class="input"><option value="day">Total per day</option><option value="supplier">Total per supplier</option><option value="month">Total per month</option><option value="flower">Total per flower</option><option value="none">Every entry</option></select></div>
         <div class="flex gap-2 col-span-2 md:col-span-1"><button class="btn-ghost flex-1" id="csv">CSV</button><button class="btn-primary flex-1" id="print">Print / PDF</button></div>
       </div>
+      <p class="mt-3 text-sm hidden" id="bill-filter"></p>
       <div class="mt-3 flex flex-wrap gap-2 text-xs" id="quick">
         <span class="text-muted self-center">Quick:</span>
         <button class="chip bg-sunken hover:bg-brand-soft" data-q="this">This month</button>
@@ -36,7 +38,7 @@ import App from '../layouts/App.astro';
 </App>
 
 <script>
-  import { api } from '../lib/api';
+  import { api, can } from '../lib/api';
   import { makeChart, onTheme, series } from '../lib/charts';
   import { compact, esc, kg, monthName, monthShort, num, prettyDate, rs, rsSigned, shiftMonth, thisMonth, today } from '../lib/format';
   import { qp, setQuery, toast } from '../lib/ui';
@@ -49,6 +51,9 @@ import App from '../layouts/App.astro';
   let header: string[] = [];
   let themed = false;
   let sortKey = 0, sortDir = 1;
+  let billId = qp('bill');            // Changes view for one bill (the bill page's History link)
+  let editsNext: number | null = null;
+  let editRows: any[] = [];
 
   // Columns hidden on phones (they stay in the CSV).
   const WIDE = ['Suppliers', 'Days', 'Commission (10%)', 'Flower', 'Rate', 'Avg rate'];
@@ -152,14 +157,80 @@ import App from '../layouts/App.astro';
       <p class="text-xs text-muted">Balance is the latest bill's final total (or what was carried after closing it). Open bills still change as days are entered.</p>`;
   }
 
+  // ---------- Changes (edit log, online only) ----------
+  const TABLE: Record<string, string> = { bill_days: 'Day entry', kharcha: 'Kharcha', bills: 'Bill', suppliers: 'Supplier',
+    advances: 'Advance', flowers: 'Flower', users: 'User', shop_settings: 'Shop details', investors: 'Investor',
+    khaata_shares: 'Investor share', investor_entries: 'Investor money', khaatas: 'Khaata' };
+  const DID: Record<string, string> = { insert: 'added', update: 'changed', delete: 'removed' };
+  const LABEL: Record<string, string> = { weight: 'kg', rate: 'rate', amount: 'amount', note: 'note', tag: 'letter',
+    status: 'status', opening_due: "last month's balance", paid_cash: 'paid in cash', advance_cut: 'advance cut',
+    commission_pct: 'commission %', name: 'name', name_ur: 'Urdu name', display_name: 'name', phone: 'phone',
+    active: 'active', role: 'role', kind: 'kind', on_date: 'date', place: 'place', notes: 'notes', terms: 'terms',
+    pct: 'share %', carried: 'carried', closed_on: 'closed on', opened_on: 'opened on' };
+  // Fields not worth showing when a whole row is added or removed (ids and bookkeeping).
+  const QUIET = new Set(['id', 'bill_id', 'supplier_id', 'flower_id', 'investor_id', 'khaata_id', 'created_at', 'created_by',
+    'client_id', 'month', 'day', 'username']);
+  const label = (k: string) => LABEL[k] || k.replace(/_/g, ' ');
+  const val = (k: string, v: any) => v === null || v === undefined || v === '' ? '—' : typeof v === 'boolean' ? (v ? 'yes' : 'no')
+    : typeof v === 'number' ? (k === 'weight' ? kg(v) : num(v)) : String(v);
+  function change(x: any): string {
+    if (x.action === 'update') return Object.entries(x.new_values || {}).map(([k, v]) => k === 'password_changed'
+      ? 'password changed' : `${label(k)} ${val(k, (x.old_values || {})[k])} → ${val(k, v)}`).join('; ');
+    const r = (x.action === 'insert' ? x.new_values : x.old_values) || {};
+    const parts = Object.entries(r).filter(([k, v]) => !QUIET.has(k) && v !== null && v !== '').map(([k, v]) => `${label(k)} ${val(k, v)}`);
+    return (x.action === 'delete' ? 'was ' : '') + parts.join(', ');
+  }
+  const when = (at: string) => new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+  function renderEdits() {
+    header = ['When', 'Who', 'Supplier', 'Month', 'Day', 'What', 'Change'];
+    rows = editRows.map((x) => [when(x.at), x.user_name || 'System', x.supplier || '', x.bill_month || '', x.day ?? '',
+      `${TABLE[x.tbl] || x.tbl} ${DID[x.action]}`, change(x)]);
+    out.innerHTML = `
+      <div class="hidden print:block mb-2"><h2 class="text-lg font-semibold">Changes</h2></div>
+      <div class="md:hidden space-y-2">${editRows.map((x) => `<div class="card card-pad !py-3">
+          <p class="text-sm">${esc(change(x)) || '—'}</p>
+          <p class="mt-1 text-xs text-muted"><span class="chip ${x.action === 'delete' ? 'bg-bad/10 text-bad' : x.action === 'insert' ? 'bg-good/10 text-good' : 'bg-sunken'}">${esc(TABLE[x.tbl] || x.tbl)} ${DID[x.action]}</span>
+            ${x.bill_id ? `<a class="hover:text-brand" href="/bill?id=${x.bill_id}">${esc(x.supplier || 'Bill')}</a>` : esc(x.supplier || '')}${x.bill_month ? ` · ${monthShort(x.bill_month)}` : ''}${x.day ? ` · day ${x.day}` : ''}
+            · ${esc(x.user_name || 'System')} · ${esc(when(x.at))}</p></div>`).join('') || '<p class="card card-pad text-center text-muted">No changes in this range.</p>'}</div>
+      <div class="card overflow-x-auto hidden md:block"><table class="tbl">
+        <thead><tr><th>When</th><th>Who</th><th>Where</th><th>What</th><th>Change</th></tr></thead>
+        <tbody>${editRows.map((x) => `<tr>
+          <td class="nowrap text-muted">${esc(when(x.at))}</td>
+          <td class="nowrap">${esc(x.user_name || 'System')}</td>
+          <td class="nowrap">${x.bill_id ? `<a class="hover:text-brand" href="/bill?id=${x.bill_id}">${esc(x.supplier || 'Bill')}</a>` : esc(x.supplier || '')}${x.bill_month ? ` <span class="text-muted">· ${monthShort(x.bill_month)}</span>` : ''}${x.day ? ` <span class="text-muted">· day ${x.day}</span>` : ''}</td>
+          <td class="nowrap"><span class="chip ${x.action === 'delete' ? 'bg-bad/10 text-bad' : x.action === 'insert' ? 'bg-good/10 text-good' : 'bg-sunken'}">${esc(TABLE[x.tbl] || x.tbl)} ${DID[x.action]}</span></td>
+          <td class="min-w-[16rem]">${esc(change(x))}</td></tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-10">No changes in this range.</td></tr>'}</tbody>
+      </table></div>
+      ${editsNext ? '<div class="text-center no-print"><button class="btn-ghost" id="more-edits">Load more</button></div>' : ''}
+      <p class="text-xs text-muted no-print">Every change to the shop's data since the log started (2 Dec 2026), newest first. Needs an internet connection: the log is kept on the server only.</p>`;
+  }
+
+  async function loadEdits(more = false) {
+    const params: Record<string, any> = { supplier_id: $<HTMLSelectElement>('sup').value, bill_id: billId, before: more ? editsNext : null };
+    if (!billId) Object.assign(params, { date_from: $<HTMLInputElement>('from').value, date_to: $<HTMLInputElement>('to').value });
+    const r: any = await api('/reports/edits', { params });
+    editRows = more ? editRows.concat(r.rows) : r.rows;
+    editsNext = r.next;
+    renderEdits();
+  }
+
   async function load() {
     document.querySelectorAll<HTMLButtonElement>('#views button').forEach((b) => b.classList.toggle('bg-brand-soft', b.dataset.view === view));
-    $('filters').classList.toggle('hidden', view !== 'entries');
-    $('title').textContent = view === 'entries' ? 'Purchases' : 'Who owes whom';
-    setQuery({ view, from: view === 'entries' ? $<HTMLInputElement>('from').value : null, to: view === 'entries' ? $<HTMLInputElement>('to').value : null });
+    const filtered = view !== 'balances';
+    const byBill = view === 'edits' && !!billId;
+    $('filters').classList.toggle('hidden', !filtered);
+    ['w-flower', 'w-group'].forEach((id) => $(id).classList.toggle('hidden', view === 'edits'));
+    ['from', 'to', 'sup'].forEach((id) => ($(id).parentElement as HTMLElement).classList.toggle('hidden', byBill));
+    $('quick').classList.toggle('hidden', byBill);
+    $('bill-filter').classList.toggle('hidden', !byBill);
+    if (byBill) $('bill-filter').innerHTML = `Showing every change to one bill. <a class="text-brand" href="/bill?id=${esc(billId)}">Open the bill</a> · <button class="text-brand" id="all-edits">Show all changes</button>`;
+    $('title').textContent = view === 'entries' ? 'Purchases' : view === 'edits' ? 'Changes' : 'Who owes whom';
+    setQuery({ view, bill: byBill ? billId : null, from: filtered && !byBill ? $<HTMLInputElement>('from').value : null, to: filtered && !byBill ? $<HTMLInputElement>('to').value : null });
     out.innerHTML = '<p class="text-muted text-sm">Loading…</p>';
     try {
       if (view === 'balances') return renderBalances();
+      if (view === 'edits') return await loadEdits();
       data = await api('/reports/entries', { params: { date_from: $<HTMLInputElement>('from').value, date_to: $<HTMLInputElement>('to').value,
         supplier_id: $<HTMLSelectElement>('sup').value, flower_id: $<HTMLSelectElement>('flower').value } });
       renderEntries();
@@ -167,6 +238,7 @@ import App from '../layouts/App.astro';
   }
 
   out.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('#more-edits')) { loadEdits(true).catch((err) => toast(err.message, 'error')); return; }
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-sort]');
     if (!b) return;
     const k = Number(b.dataset.sort);
@@ -174,20 +246,27 @@ import App from '../layouts/App.astro';
     sortKey = k;
     renderEntries();
   });
-  document.querySelectorAll<HTMLButtonElement>('#views button').forEach((b) => b.addEventListener('click', () => { view = b.dataset.view!; load(); }));
+  const editDates = () => { $<HTMLInputElement>('from').value = `${thisMonth()}-01`; $<HTMLInputElement>('to').value = today(); };
+  document.querySelectorAll<HTMLButtonElement>('#views button').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.view === 'edits' && view !== 'edits') editDates();
+    view = b.dataset.view!; load();
+  }));
   document.querySelectorAll<HTMLButtonElement>('#quick button').forEach((b) => b.addEventListener('click', () => quick(b.dataset.q!)));
   ['from', 'to', 'sup', 'flower'].forEach((id) => $(id).addEventListener('change', load));
   $('group').addEventListener('change', () => { sortKey = 0; sortDir = 1; data && renderEntries(); });
   $('print').addEventListener('click', () => window.print());
+  $('bill-filter').addEventListener('click', (e) => { if ((e.target as HTMLElement).id === 'all-edits') { billId = null; load(); } });
   $('csv').addEventListener('click', () => {
     if (!rows.length) return toast('Nothing to export', 'error');
     const csv = [header, ...rows].map((r) => r.map((v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }));
-    a.download = view === 'entries' ? `purchases-${$<HTMLInputElement>('from').value}-to-${$<HTMLInputElement>('to').value}.csv` : `balances-${today()}.csv`;
+    a.download = view === 'entries' ? `purchases-${$<HTMLInputElement>('from').value}-to-${$<HTMLInputElement>('to').value}.csv` : view === 'edits' ? `changes-${today()}.csv` : `balances-${today()}.csv`;
     a.click();
   });
 
+  if (can('manager')) $('v-edits').classList.remove('hidden');
+  else if (view === 'edits') view = 'entries';
   (async () => {
     const [sups, flowers, months] = await Promise.all([api('/suppliers', { params: { include_inactive: true } }), api('/flowers'), api('/bills/months')]);
     $('sup').innerHTML += sups.map((s: any) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
@@ -196,6 +275,7 @@ import App from '../layouts/App.astro';
     $<HTMLInputElement>('from').value = qp('from') || `${latest}-01`;
     $<HTMLInputElement>('to').value = qp('to') || lastDay(latest);
     if (qp('supplier')) $<HTMLSelectElement>('sup').value = qp('supplier')!;
+    if (view === 'edits' && !qp('from')) editDates();
     load();
   })();
 </script>

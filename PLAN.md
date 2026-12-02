@@ -235,3 +235,18 @@ button; logging out (or a login that ended) sent every page to /login, so the da
 
 Still online only (they need the server by nature): logging in, the people list, restore, the Excel/zip downloads
 made by the server (the device's own copy can always be downloaded from Settings).
+
+## 7. Edit log: who changed what, from what to what (asked 2026-12-02)
+
+Owner asked how a change log differs from backups and what it would cost in storage; silvaao already has one
+(`audit_log` + trigger), so PetalBoard copies that design. Measured: ~250 saves/day → ~30-60 MB a year.
+
+- [x] Migration 6: `edit_log` + trigger `log_edit()` on every synced table; updates keep only changed fields; no hashes.
+- [x] `GET /reports/edits` (manager+): date range, supplier, bill, user, paged with `before`; names, month and day.
+- [x] Reports → Changes view (desktop table, phone cards, CSV, print); History button on the bill page. Online only.
+- [x] Off-site backup: dump without the log + only new log rows each night (`log/…json.gz`).
+- [x] Checked: 51 API tests, check-local 499/0 differ, check-writes 49/0 differ, `npm run build`, headless Chrome
+      1366/390 px light and dark, no JS errors.
+- [ ] Deploy: back up the database, `deploy/push.sh` (runs migration 6), install `backup.sh`/`offsite.sh` as
+      `/usr/local/bin/petalboard-backup`/`-offsite`, run a backup by hand (log file appears in the bucket), then push
+      to GitHub for the web app.

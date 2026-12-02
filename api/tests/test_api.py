@@ -461,3 +461,47 @@ def test_change_supplier_flower_on_old_bills(client):
     assert client.get(f"/bills/{nov['id']}").json()["commission_pct"] == 0
 
     assert client.patch(f"/suppliers/{s['id']}", json={"bills_from": "May"}).status_code == 422
+
+
+def test_edit_log(client, flower):
+    """Every change is logged once: who, what, old and new values; no-op saves and password hashes are not."""
+    sid = client.post("/suppliers", json={"name": "Log Test", "flower_id": flower["id"]}).json()["id"]
+    bid = client.post("/bills", json={"supplier_id": sid, "month": "2025-03"}).json()["id"]
+    client.put(f"/bills/{bid}/days/12", json={"weight": 10, "rate": 80})
+    client.put(f"/bills/{bid}/days/12", json={"weight": 10, "rate": 80})     # same again: nothing new
+    client.put(f"/bills/{bid}/days/12", json={"weight": 10, "rate": 90})
+    k = client.post(f"/bills/{bid}/kharcha", json={"day": 12, "amount": 300}).json()["days"][11]["kharcha"][0]["id"]
+    client.delete(f"/kharcha/{k}")
+
+    r = client.get("/reports/edits", params={"bill_id": bid}).json()
+    rows = [(x["tbl"], x["action"]) for x in r["rows"]]
+    assert rows.count(("bill_days", "insert")) == 1 and rows.count(("bill_days", "update")) == 1
+    assert ("kharcha", "insert") in rows and ("kharcha", "delete") in rows
+    upd = next(x for x in r["rows"] if x["tbl"] == "bill_days" and x["action"] == "update")
+    assert upd["old_values"]["rate"] == 80 and upd["new_values"]["rate"] == 90
+    assert "weight" not in upd["new_values"] and "rev" not in upd["new_values"]   # only what changed
+    assert upd["user_name"] == "Owner" and upd["day"] == 12 and upd["supplier"] == "Log Test"
+    assert upd["bill_month"] == "2025-03"
+    gone = next(x for x in r["rows"] if x["tbl"] == "kharcha" and x["action"] == "delete")
+    assert gone["old_values"]["amount"] == 300 and gone["day"] == 12 and gone["bill_id"] == bid
+
+    # By supplier, paged, and limited to managers and up.
+    by_sup = client.get("/reports/edits", params={"supplier_id": sid, "limit": 2}).json()
+    assert len(by_sup["rows"]) == 2 and by_sup["next"]
+    more = client.get("/reports/edits", params={"supplier_id": sid, "before": by_sup["next"]}).json()
+    assert all(x["id"] < by_sup["next"] for x in more["rows"])
+    from fastapi.testclient import TestClient
+    from main import app
+    with TestClient(app) as c:
+        t = c.post("/auth/login", json={"username": "clerk", "password": "clerk-pass-1"}).json()["token"]
+        assert c.get("/reports/edits", headers={"Authorization": f"Bearer {t}"}).status_code == 403
+
+    # Password hashes never reach the log.
+    import db
+    with db.transaction() as conn:
+        conn.execute("UPDATE users SET password_hash = 'x' || password_hash WHERE username = 'viewer'")
+        conn.execute("UPDATE users SET password_hash = substr(password_hash, 2) WHERE username = 'viewer'")
+        logged = conn.execute("SELECT old_values, new_values FROM edit_log WHERE tbl = 'users' ORDER BY id").fetchall()
+    assert logged and all("password_hash" not in (x["old_values"] or {}) and "password_hash" not in (x["new_values"] or {})
+                          for x in logged)
+    assert logged[-1]["new_values"] == {"password_changed": True}

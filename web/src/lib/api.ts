@@ -94,7 +94,9 @@ export async function api<T = any>(
   if (token) headers.Authorization = `Bearer ${token}`;
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   const method = opts.method || 'GET';
-  const keep = method === 'GET' && !path.startsWith('/sync') && !path.startsWith('/export') && !path.startsWith('/auth');
+  // The edit log is server only (phones do not hold it), so it is never answered from the device.
+  const keep = method === 'GET' && !path.startsWith('/sync') && !path.startsWith('/export') && !path.startsWith('/auth')
+    && !path.startsWith('/reports/edits');
   const copy = keep && hasDeviceCopy();
   /** No server: show what this device has. */
   const fromDevice = async (why: string, loggedOut = false, quiet = false) => {

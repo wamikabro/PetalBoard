@@ -129,3 +129,59 @@ MIGRATIONS[5] = """
     );
     CREATE INDEX applied_changes_at ON applied_changes(at);
 """
+
+# Edit log: who changed what, when, and from what to what (same design as silvaao's audit_log).
+# A trigger on every shop table writes one row per insert, update and delete. An update keeps only the
+# fields that changed (old and new); bookkeeping fields (rev, updated_at, made_at, updated_by) are not
+# compared, so a save that changes nothing writes nothing. Password hashes are never written.
+# Server only: not sent to phones (not in SYNC_TABLES). Kept for good (~30-60 MB a year).
+EDIT_LOG_IGNORE = ["rev", "updated_at", "made_at", "updated_by", "password_hash"]
+MIGRATIONS[6] = """
+    CREATE TABLE edit_log (
+        id         bigserial PRIMARY KEY,
+        at         timestamptz NOT NULL DEFAULT now(),
+        user_id    int,
+        tbl        text NOT NULL,
+        row_key    text NOT NULL,
+        action     text NOT NULL CHECK (action IN ('insert', 'update', 'delete')),
+        old_values jsonb,
+        new_values jsonb
+    );
+    CREATE INDEX edit_log_at ON edit_log(at);
+    CREATE INDEX edit_log_row ON edit_log(tbl, row_key);
+    CREATE FUNCTION log_edit() RETURNS trigger LANGUAGE plpgsql AS $$
+    DECLARE
+        skip  text[] := ARRAY[%s];
+        uid   int := NULLIF(current_setting('app.user_id', true), '')::int;
+        o     jsonb;
+        n     jsonb;
+        k     text;
+        oc    jsonb := '{}';
+        nc    jsonb := '{}';
+        r     jsonb;
+    BEGIN
+        IF TG_OP <> 'INSERT' THEN o := to_jsonb(OLD) - skip; END IF;
+        IF TG_OP <> 'DELETE' THEN n := to_jsonb(NEW) - skip; END IF;
+        IF TG_OP = 'UPDATE' THEN
+            FOR k IN SELECT jsonb_object_keys(n) LOOP
+                IF (o -> k) IS DISTINCT FROM (n -> k) THEN
+                    oc := oc || jsonb_build_object(k, o -> k);
+                    nc := nc || jsonb_build_object(k, n -> k);
+                END IF;
+            END LOOP;
+            IF TG_TABLE_NAME = 'users' AND to_jsonb(NEW) ->> 'password_hash' IS DISTINCT FROM to_jsonb(OLD) ->> 'password_hash' THEN
+                nc := nc || '{"password_changed": true}';
+            END IF;
+            IF nc = '{}' THEN RETURN NEW; END IF;
+            o := oc; n := nc;
+        END IF;
+        r := COALESCE(to_jsonb(NEW), to_jsonb(OLD));
+        INSERT INTO edit_log (user_id, tbl, row_key, action, old_values, new_values)
+        VALUES (uid, TG_TABLE_NAME,
+                CASE WHEN TG_TABLE_NAME = 'bill_days' THEN (r->>'bill_id') || ':' || (r->>'day') ELSE r->>'id' END,
+                lower(TG_OP), o, n);
+        RETURN NULL;
+    END $$;
+""" % ", ".join(f"'{c}'" for c in EDIT_LOG_IGNORE) + "".join(f"""
+    CREATE TRIGGER {t}_edit_log AFTER INSERT OR UPDATE OR DELETE ON {t} FOR EACH ROW EXECUTE FUNCTION log_edit();
+""" for t in SYNC_TABLES)
