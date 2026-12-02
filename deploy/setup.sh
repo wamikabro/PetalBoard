@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-time (and re-runnable) server setup for the PetalBoard API on Ubuntu 22.04/24.04,
-# sized for an Oracle Always Free VM.Standard.E2.1.Micro (1 GB RAM).
+# on an Oracle Always Free VM: the A1.Flex (2 OCPU / 12 GB) it runs on, or the 1 GB E2.1.Micro
+# (Postgres, the worker count and the memory cap are sized from the RAM).
 #
 #   sudo DOMAIN=api.example.com ORIGINS=https://petalboard.example.com bash setup.sh
 #
@@ -8,8 +9,8 @@
 # ORIGINS  comma-separated web app addresses allowed to call the API (the Cloudflare URL).
 #
 # Expects the API code in /opt/petalboard/api (copied by deploy/push.sh) and installs:
-# swap, PostgreSQL (tuned small), a Python venv, a systemd service, Caddy (automatic HTTPS),
-# firewall rules for 80/443 and a daily database backup kept for 30 days.
+# swap, PostgreSQL, a Python venv, a systemd service, Caddy (automatic HTTPS),
+# firewall rules for 80/443 and a daily database backup kept for a year.
 set -euo pipefail
 
 APP=/opt/petalboard
@@ -32,16 +33,25 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -yq postgresql python3-venv python3-pip caddy iptables-persistent cron curl
 
-# --- PostgreSQL, tuned for 1 GB ---
+# --- PostgreSQL, sized from this machine's RAM (1 GB Micro: 64 MB buffers; 12 GB A1: 3 GB) ---
+MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+SMALL=$([ "$MEM_MB" -lt 4000 ] && echo 1 || echo 0)
+if [ "$SMALL" = 1 ]; then
+  SB=64MB; ECS=256MB; WM=4MB; MWM=32MB; MAXC=20
+else
+  SB=$((MEM_MB / 4))MB; ECS=$((MEM_MB * 5 / 8))MB; WM=32MB; MWM=512MB; MAXC=40
+fi
 PGCONF=$(ls -d /etc/postgresql/*/main | tail -1)/conf.d
 mkdir -p "$PGCONF"
-cat > "$PGCONF/petalboard.conf" <<'EOF'
+cat > "$PGCONF/petalboard.conf" <<EOF
 listen_addresses = 'localhost'
-max_connections = 20
-shared_buffers = 64MB
-work_mem = 4MB
-maintenance_work_mem = 32MB
-effective_cache_size = 256MB
+max_connections = ${MAXC}
+shared_buffers = ${SB}
+work_mem = ${WM}
+maintenance_work_mem = ${MWM}
+effective_cache_size = ${ECS}
+random_page_cost = 1.1
+effective_io_concurrency = 100
 EOF
 systemctl restart postgresql
 
@@ -69,6 +79,9 @@ chown root:petalboard "$ENV_FILE" && chmod 640 "$ENV_FILE"
 
 # --- service ---
 install -m 644 "$APP/deploy/petalboard.service" /etc/systemd/system/petalboard.service
+if [ "$SMALL" = 1 ]; then  # 1 GB machine: one worker, small memory cap
+  sed -i -e 's/--workers [0-9]*/--workers 1/' -e 's/^MemoryMax=.*/MemoryMax=300M/' /etc/systemd/system/petalboard.service
+fi
 systemctl daemon-reload
 systemctl enable --now petalboard
 systemctl restart petalboard

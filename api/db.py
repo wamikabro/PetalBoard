@@ -96,6 +96,8 @@ def migrate(url: str | None = None) -> None:
     """Create the schema if the database is empty, then apply any newer migrations. Safe on every start."""
     with connect(url) as conn:
         conn.autocommit = True  # schema.sql has its own BEGIN/COMMIT
+        # Several uvicorn workers start at once: one migrates, the others wait here (released when the connection closes).
+        conn.execute("SELECT pg_advisory_lock(726201)")
         exists = conn.execute("SELECT to_regclass('public.schema_meta') AS t").fetchone()["t"]
         if not exists:
             conn.execute(SCHEMA_FILE.read_text(encoding="utf-8"))
