@@ -1,6 +1,6 @@
 // Talks to the FastAPI backend. The login token lives in localStorage.
 // The live API on the Oracle server. PUBLIC_API_URL (web/.env) overrides it, e.g. http://127.0.0.1:8000 for local dev.
-const PRODUCTION_API = 'https://api.129.213.60.139.sslip.io';
+const PRODUCTION_API = 'https://api.129.213.41.194.sslip.io';
 export const API_URL: string = (import.meta.env.PUBLIC_API_URL || PRODUCTION_API).replace(/\/$/, '');
 
 import { deviceAnswer, saveResponse } from './offline';
