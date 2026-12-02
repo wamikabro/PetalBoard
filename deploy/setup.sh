@@ -110,6 +110,12 @@ netfilter-persistent save >/dev/null
 
 # --- daily backup at 02:30, keep 30 days ---
 install -m 755 "$APP/deploy/backup.sh" /usr/local/bin/petalboard-backup
+# Off-server copy of each dump (Object Storage, see offsite.sh). Only on the main (A1) server: the
+# bucket's policy lets that one instance in, and the 1 GB fallback has no room for the CLI.
+if [ "$SMALL" = 0 ]; then
+  [ -x /opt/oci-cli/bin/oci ] || { python3 -m venv /opt/oci-cli && /opt/oci-cli/bin/pip install -q oci-cli; }
+  install -m 755 "$APP/deploy/offsite.sh" /usr/local/bin/petalboard-offsite
+fi
 echo "30 2 * * * root /usr/local/bin/petalboard-backup" > /etc/cron.d/petalboard-backup
 
 echo "== done. API: https://${DOMAIN}/health"

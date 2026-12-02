@@ -7,8 +7,7 @@ mkdir -p "$DIR" && chmod 700 "$DIR"
 FILE="$DIR/petalboard-$(date +%F).dump"
 sudo -u postgres pg_dump -Fc petalboard > "$FILE"
 find "$DIR" -name 'petalboard-*.dump' -mtime +365 -delete
-# Off the server: if /usr/local/bin/petalboard-offsite exists it gets the dump to copy elsewhere
-# (planned: the private Object Storage bucket petalboard-backups; not set up yet).
+# Off the server: a copy in the private Object Storage bucket petalboard-backups (deploy/offsite.sh).
 if [ -x /usr/local/bin/petalboard-offsite ]; then
   /usr/local/bin/petalboard-offsite "$FILE" || echo "offsite copy failed" >&2
 fi
