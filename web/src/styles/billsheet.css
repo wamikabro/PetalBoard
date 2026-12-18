@@ -40,6 +40,7 @@
 .bs-line .bs-ink { font-size: 2.9cqw; }
 .bs-ink.bs-ur { font-family: "Noto Nastaliq Urdu", serif; font-size: 2.3cqw; direction: rtl; line-height: 2; }
 .bs-ink.bs-small { font-size: 1.85cqw; }
+.bs-ink.bs-tiny { font-size: 1.5cqw; }   /* long kharcha like "26826+100+250" */
 .bs-ink.bs-big { font-size: 3.6cqw; }
 
 /* Day numbers beyond the month's last day (30 Sep, 29-31 Feb): a light pencil strike */

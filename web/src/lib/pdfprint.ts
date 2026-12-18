@@ -21,7 +21,7 @@ export type Placement = { ax: number; kx: number; ay: number; ky: number };
 
 // Font sizes of billsheet.css, in form-image pixels (1cqw = 1% of the form image's width).
 const CQW = SHEET.W / 100;
-const SIZE: Record<string, number> = { '': 2.35 * CQW, line: 2.9 * CQW, 'bs-ur': 2.3 * CQW, 'bs-small': 1.85 * CQW, 'bs-big': 3.6 * CQW };
+const SIZE: Record<string, number> = { '': 2.35 * CQW, line: 2.9 * CQW, 'bs-ur': 2.3 * CQW, 'bs-small': 1.85 * CQW, 'bs-tiny': 1.5 * CQW, 'bs-big': 3.6 * CQW };
 const fontOf = (kind: string, px: number) =>
   kind === 'bs-ur' ? `${px}px "Noto Nastaliq Urdu", serif` : `${px}px Kalam, "Segoe Print", cursive`;
 

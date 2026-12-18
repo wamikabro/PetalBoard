@@ -12,17 +12,21 @@ import { dialog, toast } from './ui';
 import { SHEET, type Bill } from './billsheet';
 import { billsPdf, calibrationPdf, offerPdf, CAL_LINES, MM_W, MM_H, type Placement } from './pdfprint';
 
-const KEY = 'petalboard.print';
-const OLD_KEY = 'petalboard.blankPrint';
+// v2: the form image changed to the maroon forms (Dec 2026). Shifts saved for the older forms are dropped
+// (they were making up for that form); the printer measurement A-D still holds and is kept.
+const KEY = 'petalboard.print.v2';
+const PREV_KEY = 'petalboard.print';
 
 /** Where the form design sits on each batch of printed blank forms: shift (mm) and size (fraction) of the
  *  form image (lib/billsheet.ts) laid over a 210 x 297 mm page. */
 const PAPERS = {
-  // The Dec 2026 forms: the form image is a scan of one of them, so it is the page itself.
-  new: { label: 'New forms (from Dec 2026)', dx: 0, dy: 0, sx: 1, sy: 1 },
-  // The first batch (older design, filling the page). Against the new design its table sits 3.1 mm further
-  // left and 18.7 mm higher and is 2.4% / 6.1% bigger (fit of 31 row and 6 column lines, within 0.3 mm).
-  old: { label: 'First forms (older design)', dx: -3.18, dy: -19.91, sx: 1.0246, sy: 1.065 },
+  // The maroon forms with a printed نمبر (Dec 2026, second order): the form image is made from one of them.
+  v3: { label: 'Maroon forms with نمبر (newest)', dx: 0, dy: 0, sx: 1, sy: 1 },
+  // The pink forms (first Dec 2026 order). Fitted from the old form image's lines, which came from a bent scan,
+  // so rows can be ~1 mm off in the middle: fine-tune with Move / Height if needed.
+  v2: { label: 'Pink forms (early Dec 2026)', dx: -0.97, dy: 5.18, sx: 1.0241, sy: 0.986 },
+  // The first batch (older design, filling the page): the pink forms' preset applied on top of its own.
+  v1: { label: 'First forms (oldest design)', dx: -4.17, dy: -14.39, sx: 1.0493, sy: 1.0501 },
   measured: { label: 'Measured with a ruler (below)', dx: 0, dy: 0, sx: 1, sy: 1 },
 } as const;
 type PaperId = keyof typeof PAPERS;
@@ -31,6 +35,7 @@ const PX_MM_X = MM_W / SHEET.W, PX_MM_Y = MM_H / SHEET.H; // form image px -> mm
 // Lines of the blank form to measure (image px): the top line of row 1, the bottom line of row 31,
 // the left line of the خرچہ column and the line between وزن and تاریخ.
 const FORM_MARKS = { top: SHEET.ROW_LINES[0], bottom: SHEET.ROW_LINES[31], left: SHEET.COLS.kharcha[0], right: SHEET.COLS.weight[1] };
+const FORM_SPAN = { y: Math.round((FORM_MARKS.bottom - FORM_MARKS.top) * PX_MM_Y), x: Math.round((FORM_MARKS.right - FORM_MARKS.left) * PX_MM_X) };
 
 type Four = [number, number, number, number];
 type Saved = {
@@ -42,14 +47,12 @@ type Saved = {
 };
 
 function load(): Saved {
-  const empty: Saved = { paper: 'new', form: null, printer: null, dx: 0, dy: 0, sx: 100, sy: 100 };
+  const empty: Saved = { paper: 'v3', form: null, printer: null, dx: 0, dy: 0, sx: 100, sy: 100 };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (raw && raw.paper in PAPERS) return { ...empty, ...raw };
-    // Settings from the browser-printing days only keep the paper choice: their shifts and sizes were
-    // making up for the browser's shrinking, which the PDF does not have.
-    const old = JSON.parse(localStorage.getItem(OLD_KEY) || 'null');
-    if (old && old.paper in PAPERS) return { ...empty, paper: old.paper };
+    const prev = JSON.parse(localStorage.getItem(PREV_KEY) || 'null');
+    if (prev && Array.isArray(prev.printer)) return { ...empty, printer: prev.printer };
   } catch { /* nothing saved or private window */ }
   return empty;
 }
@@ -65,7 +68,7 @@ function paperFit(s: Saved) {
     const sx = (right - left) / ((FORM_MARKS.right - FORM_MARKS.left) * PX_MM_X);
     return { dx: left - sx * FORM_MARKS.left * PX_MM_X, dy: top - sy * FORM_MARKS.top * PX_MM_Y, sx, sy };
   }
-  const p = PAPERS[s.paper === 'measured' ? 'new' : s.paper];
+  const p = PAPERS[s.paper === 'measured' ? 'v3' : s.paper];
   return { dx: p.dx, dy: p.dy, sx: p.sx, sy: p.sy };
 }
 
@@ -129,6 +132,15 @@ export async function printBills(bills: Bill[], withDesign = false, boxes = fals
 /** Note shown above the sheet on screen (never printed). */
 export const PRINT_NOTE = `<p class="no-print text-xs text-muted mb-2">🖨 <b>Print</b> makes a PDF with <b>only the numbers</b> (not the form design), to print on your blank bills. If they land off the boxes, move them in <b>Print position</b>.</p>`;
 
+/** The shift typed for the older forms, shown once the form image changed (it may have been partly the printer's). */
+function prevShiftNote() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PREV_KEY) || 'null');
+    if (!p || (!p.dx && !p.dy && (p.sx ?? 100) === 100 && (p.sy ?? 100) === 100)) return '';
+    return `<p class="text-xs text-muted">Before the new maroon forms, this device used: move right ${p.dx || 0}, down ${p.dy || 0}, width ${p.sx ?? 100}%, height ${p.sy ?? 100}%. They were reset for the new forms; type them again only if the new forms print off the same way.</p>`;
+  } catch { return ''; }
+}
+
 const numInput = (name: string, label: string, v: number | undefined) =>
   `<div><label class="label">${label}</label><input name="${name}" class="input" type="number" inputmode="decimal" step="0.5" min="0" max="300" value="${v ?? ''}" /></div>`;
 
@@ -141,6 +153,7 @@ export async function adjustPrintPosition(bills: Bill[]) {
   const [T, Bo, L, R] = s.form || [];
   const asked = dialog('Print position', `
     <div><label class="label">Blank forms in the printer</label><select name="paper" class="input">${opts}</select></div>
+    ${prevShiftNote()}
     <p class="text-sm text-muted">If the numbers land off the boxes, move them here. One row is about 6 mm: numbers one row too low → Move down −6. This device remembers it.</p>
     <div class="grid grid-cols-2 gap-3">
       <div><label class="label">Move right (mm)</label><input name="dx" class="input" type="number" step="0.5" value="${s.dx}" /></div>
@@ -191,7 +204,7 @@ export async function adjustPrintPosition(bills: Bill[]) {
   if (form) {
     const [t, b, l, r] = form;
     if (!sane((b - t) / ((FORM_MARKS.bottom - FORM_MARKS.top) * PX_MM_Y)) || !sane((r - l) / ((FORM_MARKS.right - FORM_MARKS.left) * PX_MM_X)))
-      return toast('The form measurements look wrong: row 1 to row 31 is about 188 mm, خرچہ to تاریخ about 100 mm.', 'error');
+      return toast(`The form measurements look wrong: row 1 to row 31 is about ${FORM_SPAN.y} mm, خرچہ to تاریخ about ${FORM_SPAN.x} mm.`, 'error');
   }
   next.form = form;
   if (next.paper === 'measured' && !next.form) return toast('For “Measured with a ruler”, fill the four form measurements.', 'error');

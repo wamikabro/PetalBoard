@@ -1,7 +1,9 @@
 // Renders a bill on the shop's own printed form (web/public/bill/empty-bill.jpg), writing the entries
 // into its boxes the way they were written by hand. Used by the bill page and "print all bills".
-// Styles: src/styles/billsheet.css. Box positions are measured on the 1240 x 1754 px form image, which is an
-// iPhone scan of a blank form from the Dec 2026 print shop ("Blank bill.pdf"), so the image is the whole A4 sheet.
+// Styles: src/styles/billsheet.css. The form image is the whole A4 sheet at 1240 x 1754 px (5.905 px/mm), made
+// by data/forms/rectify_form.py from the owner's phone scan of a blank form ("New Bill Design.pdf", Dec 2026,
+// maroon design with a printed نمبر). The scan was bent and squashed; the script straightens it so the table rows
+// are evenly spaced and the paper edges straight, then measures every line below on the straightened image.
 import { esc, kg, num } from './format';
 
 export const FORM_IMAGE = '/bill/empty-bill.jpg';
@@ -36,22 +38,24 @@ export type Bill = {
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// ---- measured on the form image (pixels) ----
-// Day rows: row k runs from ROW_LINES[k-1] to ROW_LINES[k]. Row 1 is taller on the paper too.
-const ROW_LINES = [506, 548, 585, 622, 659, 695, 731, 767, 803, 839, 874, 909, 946, 981, 1018, 1053, 1089, 1125, 1160, 1195,
-  1230, 1266, 1301, 1336, 1371, 1405, 1440, 1474, 1509, 1544, 1579, 1618];
-// Columns left to right: kharcha | amount | rate | weight | (printed day number, up to 1181)
-const COLS = { kharcha: [427, 568], amount: [568, 715], rate: [715, 872], weight: [872, 1020] } as const;
+// ---- measured on the form image (pixels; data/forms/rectify_form.py prints them) ----
+// Day rows: row k runs from ROW_LINES[k-1] to ROW_LINES[k]. Rows 2-30 are 6.1 mm; row 1 (under the header) and
+// row 31 (on the table's bottom border) are a little taller on the paper too.
+const ROW_LINES = [490, 529, 565, 602, 638, 675, 711, 747, 783, 818, 854, 889, 925, 961, 998, 1034, 1070, 1106, 1142, 1178,
+  1215, 1251, 1287, 1323, 1359, 1394, 1430, 1465, 1502, 1538, 1576, 1617];
+// Columns left to right: kharcha | amount | rate | weight | (printed day number, up to 1163)
+const COLS = { kharcha: [423, 561], amount: [561, 704], rate: [704, 857], weight: [857, 1002] } as const;
 const BOX = {
-  name: [458, 345, 1105, 392],        // on the line after نام
-  month: [78, 345, 357, 392],         // on the line after تاریخ
-  advance: [62, 854, 296, 913],       // ایڈوانس box, left of the label
-  total: [60, 924, 300, 989],         // ٹوٹل رقم
-  commission: [60, 989, 300, 1044],   // کمیشن
-  net: [60, 1044, 300, 1098],         // رقم
-  kharcha: [60, 1098, 300, 1155],     // خرچہ
-  final: [66, 1541, 298, 1615],       // white part of the ٹوٹل box
-  settle: [40, 1621, 420, 1656],      // under the ٹوٹل box (closed bills), above the signature line
+  name: [462, 350, 1090, 398],        // on the line after نام (the line is at y 400)
+  month: [800, 264, 1062, 311],       // on the line after تاریخ (top right, line at y 313)
+  // نمبر (left of نام) is the form's own printed serial number: nothing is written there.
+  advance: [64, 833, 298, 891],       // ایڈوانس box, left of the label
+  total: [62, 903, 298, 968],         // ٹوٹل رقم
+  commission: [62, 970, 298, 1024],   // کمیشن
+  net: [62, 1026, 298, 1079],         // رقم
+  kharcha: [62, 1081, 298, 1137],     // خرچہ
+  final: [64, 1539, 296, 1616],       // white part of the ٹوٹل box
+  settle: [44, 1622, 420, 1660],      // under the ٹوٹل box (closed bills), above the دستخط label and line (y 1688)
 } as const;
 
 const pct = (v: number, of: number) => `${((v / of) * 100).toFixed(3)}%`;
@@ -59,7 +63,7 @@ const pct = (v: number, of: number) => `${((v / of) * 100).toFixed(3)}%`;
 /** What is written on the sheet, independent of how it is drawn: the screen (HTML) and the print PDF
  *  (lib/pdfprint.ts) both draw these cells. Positions are form-image pixels. */
 export type Seg = { t: string; sup?: boolean };
-export type InkKind = '' | 'bs-ur' | 'bs-small' | 'bs-big';
+export type InkKind = '' | 'bs-ur' | 'bs-small' | 'bs-tiny' | 'bs-big';
 export type Ink = { segs: Seg[]; kind: InkKind };
 export type Cell = { box: readonly number[]; inks: Ink[]; cls: '' | 'bs-line' | 'bs-off' | 'bs-flag' };
 export const SHEET = { W, H, ROW_LINES, COLS, BOX };
@@ -118,7 +122,7 @@ export function billCells(bill: Bill): Cell[] {
     const kh = kharchaSegs(d, bill.opening_due);
     if (kh.length) {
       const len = kh.map((g) => g.t).join('').length;
-      cells.push(cell([COLS.kharcha[0], top, COLS.kharcha[1], bottom], [{ segs: kh, kind: len > 9 ? 'bs-small' : '' }]));
+      cells.push(cell([COLS.kharcha[0], top, COLS.kharcha[1], bottom], [{ segs: kh, kind: len > 11 ? 'bs-tiny' : len > 7 ? 'bs-small' : '' }]));
     }
   }
 
