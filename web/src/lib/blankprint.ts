@@ -10,28 +10,33 @@
 // Plus an optional small shift. All remembered on this device.
 import { dialog, toast } from './ui';
 import { SHEET, type Bill } from './billsheet';
-import { billsPdf, calibrationPdf, offerPdf, CAL_LINES, MM_W, MM_H, type Placement } from './pdfprint';
+import { billsPdf, calibrationPdf, offerPdf, CAL_LINES, MM_W, type Placement } from './pdfprint';
 
 // v2: the form image changed to the maroon forms (Dec 2026). Shifts saved for the older forms are dropped
 // (they were making up for that form); the printer measurement A-D still holds and is kept.
 const KEY = 'petalboard.print.v2';
 const PREV_KEY = 'petalboard.print';
 
-/** Where the form design sits on each batch of printed blank forms: shift (mm) and size (fraction) of the
- *  form image (lib/billsheet.ts) laid over a 210 x 297 mm page. */
+/** Where the form design lands on each batch of printed blank forms: PDF mm of a form-image px is
+ *  d + s * px * 210/1240 (the image is 5.905 px/mm both ways), per axis. */
 const PAPERS = {
   // The maroon forms with a printed نمبر (Dec 2026, second order): the form image is made from one of them.
-  v3: { label: 'Maroon forms with نمبر (newest)', dx: 0, dy: 0, sx: 1, sy: 1 },
-  // The pink forms (first Dec 2026 order). Fitted from the old form image's lines, which came from a bent scan,
-  // so rows can be ~1 mm off in the middle: fine-tune with Move / Height if needed.
-  v2: { label: 'Pink forms (early Dec 2026)', dx: -0.97, dy: 5.18, sx: 1.0241, sy: 0.986 },
+  // Measured on a photo of a real print (data/forms/fit_print_photo.py: 26 printed days against the form's own
+  // row lines, within 0.5 mm): across, 100% (numbers ~1 mm right of centre); down, the rows are 5.54 mm apart
+  // in the PDF, 4.8% less than on the straightened scan, so sy 0.952. Earlier (image stretched to 297 mm)
+  // day 1 printed in row 3 and day 30 below the table.
+  v3: { label: 'Maroon forms with نمبر (newest)', dx: -1, dy: 1.03, sx: 1, sy: 0.9523 },
+  // The pink forms (first Dec 2026 order). Fitted from an older form image's lines, which came from a bent scan,
+  // so rows can be ~1 mm off in the middle: fine-tune with Move / Height if needed. (Same print as before the
+  // Dec 20 image: re-expressed on the new image's rows.)
+  v2: { label: 'Pink forms (early Dec 2026)', dx: -0.97, dy: 8.42, sx: 1.0241, sy: 1.0332 },
   // The first batch (older design, filling the page): the pink forms' preset applied on top of its own.
-  v1: { label: 'First forms (oldest design)', dx: -4.17, dy: -14.39, sx: 1.0493, sy: 1.0501 },
+  v1: { label: 'First forms (oldest design)', dx: -4.17, dy: -10.94, sx: 1.0493, sy: 1.1004 },
   measured: { label: 'Measured with a ruler (below)', dx: 0, dy: 0, sx: 1, sy: 1 },
 } as const;
 type PaperId = keyof typeof PAPERS;
 
-const PX_MM_X = MM_W / SHEET.W, PX_MM_Y = MM_H / SHEET.H; // form image px -> mm on the page
+const PX_MM_X = MM_W / SHEET.W, PX_MM_Y = PX_MM_X; // form image px -> mm (the image is to scale both ways)
 // Lines of the blank form to measure (image px): the top line of row 1, the bottom line of row 31,
 // the left line of the خرچہ column and the line between وزن and تاریخ.
 const FORM_MARKS = { top: SHEET.ROW_LINES[0], bottom: SHEET.ROW_LINES[31], left: SHEET.COLS.kharcha[0], right: SHEET.COLS.weight[1] };
@@ -154,7 +159,7 @@ export async function adjustPrintPosition(bills: Bill[]) {
   const asked = dialog('Print position', `
     <div><label class="label">Blank forms in the printer</label><select name="paper" class="input">${opts}</select></div>
     ${prevShiftNote()}
-    <p class="text-sm text-muted">If the numbers land off the boxes, move them here. One row is about 6 mm: numbers one row too low → Move down −6. This device remembers it.</p>
+    <p class="text-sm text-muted">If the numbers land off the boxes, move them here. One row is about 5.5 mm: numbers one row too low → Move down −5.5. This device remembers it.</p>
     <div class="grid grid-cols-2 gap-3">
       <div><label class="label">Move right (mm)</label><input name="dx" class="input" type="number" step="0.5" value="${s.dx}" /></div>
       <div><label class="label">Move down (mm)</label><input name="dy" class="input" type="number" step="0.5" value="${s.dy}" /></div>

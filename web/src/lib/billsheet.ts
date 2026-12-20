@@ -1,14 +1,16 @@
 // Renders a bill on the shop's own printed form (web/public/bill/empty-bill.jpg), writing the entries
 // into its boxes the way they were written by hand. Used by the bill page and "print all bills".
-// Styles: src/styles/billsheet.css. The form image is the whole A4 sheet at 1240 x 1754 px (5.905 px/mm), made
-// by data/forms/rectify_form.py from the owner's phone scan of a blank form ("New Bill Design.pdf", Dec 2026,
-// maroon design with a printed نمبر). The scan was bent and squashed; the script straightens it so the table rows
-// are evenly spaced and the paper edges straight, then measures every line below on the straightened image.
+// Styles: src/styles/billsheet.css. The form image is the whole sheet at 1240 x 1655 px, 5.905 px/mm both ways
+// (210 x 280 mm: the forms are torn from a pad, so a sheet is shorter than A4), made by
+// data/forms/rectify_form.py from the owner's phone scan of a blank form ("New Bill Design.pdf", Dec 2026,
+// maroon design with a printed نمبر). The script straightens the bent scan (rows evenly spaced, paper edges
+// straight), takes the top edge below the scan's white strip and the height at the same scale as the width,
+// then measures every line below on the result. Where the printer really puts them: lib/blankprint.ts PAPERS.
 import { esc, kg, num } from './format';
 
 export const FORM_IMAGE = '/bill/empty-bill.jpg';
 const W = 1240;
-const H = 1754;
+const H = 1655;
 
 /** Day cells are written plain on paper: 1105, not 1,105. */
 const plain = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v));
@@ -39,23 +41,23 @@ export type Bill = {
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // ---- measured on the form image (pixels; data/forms/rectify_form.py prints them) ----
-// Day rows: row k runs from ROW_LINES[k-1] to ROW_LINES[k]. Rows 2-30 are 6.1 mm; row 1 (under the header) and
-// row 31 (on the table's bottom border) are a little taller on the paper too.
-const ROW_LINES = [490, 529, 565, 602, 638, 675, 711, 747, 783, 818, 854, 889, 925, 961, 998, 1034, 1070, 1106, 1142, 1178,
-  1215, 1251, 1287, 1323, 1359, 1394, 1430, 1465, 1502, 1538, 1576, 1617];
+// Day rows: row k runs from ROW_LINES[k-1] to ROW_LINES[k]. Rows 2-30 are evenly spaced; row 1 (under the header)
+// and row 31 (on the table's bottom border) are a little taller on the paper too.
+const ROW_LINES = [449, 486, 521, 556, 591, 625, 660, 694, 728, 762, 796, 830, 864, 898, 934, 968, 1002, 1037, 1071, 1106,
+  1140, 1175, 1210, 1244, 1278, 1312, 1346, 1380, 1414, 1449, 1485, 1524];
 // Columns left to right: kharcha | amount | rate | weight | (printed day number, up to 1163)
 const COLS = { kharcha: [423, 561], amount: [561, 704], rate: [704, 857], weight: [857, 1002] } as const;
 const BOX = {
-  name: [462, 350, 1090, 398],        // on the line after نام (the line is at y 400)
-  month: [800, 264, 1062, 311],       // on the line after تاریخ (top right, line at y 313)
+  name: [462, 315, 1090, 361],        // on the line after نام (the line is at y 363)
+  month: [800, 233, 1062, 278],       // on the line after تاریخ (top right, line at y 280)
   // نمبر (left of نام) is the form's own printed serial number: nothing is written there.
-  advance: [64, 833, 298, 891],       // ایڈوانس box, left of the label
-  total: [62, 903, 298, 968],         // ٹوٹل رقم
-  commission: [62, 970, 298, 1024],   // کمیشن
-  net: [62, 1026, 298, 1079],         // رقم
-  kharcha: [62, 1081, 298, 1137],     // خرچہ
-  final: [64, 1539, 296, 1616],       // white part of the ٹوٹل box
-  settle: [44, 1622, 420, 1660],      // under the ٹوٹل box (closed bills), above the دستخط label and line (y 1688)
+  advance: [64, 776, 298, 832],       // ایڈوانس box, left of the label
+  total: [62, 843, 298, 905],         // ٹوٹل رقم
+  commission: [62, 907, 298, 959],    // کمیشن
+  net: [62, 960, 298, 1011],          // رقم
+  kharcha: [62, 1013, 298, 1066],     // خرچہ
+  final: [64, 1450, 296, 1523],       // white part of the ٹوٹل box
+  settle: [44, 1529, 420, 1565],      // under the ٹوٹل box (closed bills), above the دستخط label and line (y 1592)
 } as const;
 
 const pct = (v: number, of: number) => `${((v / of) * 100).toFixed(3)}%`;
