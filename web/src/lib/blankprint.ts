@@ -21,11 +21,12 @@ const PREV_KEY = 'petalboard.print';
  *  d + s * px * 210/1240 (the image is 5.905 px/mm both ways), per axis. */
 const PAPERS = {
   // The maroon forms with a printed نمبر (Dec 2026, second order): the form image is made from one of them.
-  // Measured on a photo of a real print (data/forms/fit_print_photo.py: 26 printed days against the form's own
-  // row lines, within 0.5 mm): across, 100% (numbers ~1 mm right of centre); down, the rows are 5.54 mm apart
-  // in the PDF, 4.8% less than on the straightened scan, so sy 0.952. Earlier (image stretched to 297 mm)
-  // day 1 printed in row 3 and day 30 below the table.
-  v3: { label: 'Maroon forms with نمبر (newest)', dx: -1, dy: 1.03, sx: 1, sy: 0.9523 },
+  // Measured on photos of real prints (data/forms/fit_print_photo.py: printed days against the form's own row
+  // lines): across, 100% (numbers ~1 mm right of centre); down, the rows are 5.52 mm apart in the PDF, 5.2% less
+  // than on the straightened scan. 2026-12-20: sy 0.9523 (image stretched to 297 mm before: day 1 in row 3, day 30
+  // below the table). 2026-12-21: with that, days landed 0.1-0.4 row low, most at days 27-30; refit to dy 0.71,
+  // sy 0.9484. The printer feeds the lower page slightly unevenly, so about +-0.2 row (1 mm) is left.
+  v3: { label: 'Maroon forms with نمبر (newest)', dx: -1, dy: 0.71, sx: 1, sy: 0.9484 },
   // The pink forms (first Dec 2026 order). Fitted from an older form image's lines, which came from a bent scan,
   // so rows can be ~1 mm off in the middle: fine-tune with Move / Height if needed. (Same print as before the
   // Dec 20 image: re-expressed on the new image's rows.)
