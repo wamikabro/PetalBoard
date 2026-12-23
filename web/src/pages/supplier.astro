@@ -7,6 +7,7 @@ import App from '../layouts/App.astro';
 
 <script>
   import { api, can } from '../lib/api';
+  import { advanceDialog } from '../lib/advance';
   import { save } from '../lib/outbox';
   import { makeChart, onTheme, series } from '../lib/charts';
   import { balanceWords, compact, esc, kg, monthName, monthShort, num, rs, rsSigned, today } from '../lib/format';
@@ -42,7 +43,7 @@ import App from '../layouts/App.astro';
     </div>
     <div class="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
       <div class="card card-pad"><p class="stat-label">Balance now</p><p class="stat-value ${p.balance < 0 ? 'neg' : p.balance > 0 ? 'pos' : ''}">${rsSigned(p.balance)}</p><p class="text-xs text-muted">${balanceWords(p.balance)}</p></div>
-      <div class="card card-pad"><p class="stat-label">Advance outstanding</p><p class="stat-value">${rs(p.advance)}</p></div>
+      <div class="card card-pad"><p class="stat-label">Advance outstanding</p><p class="stat-value">${rs(p.advance)}</p><a href="#advance" class="text-xs text-brand">History / change</a></div>
       <div class="card card-pad"><p class="stat-label">Flowers, all time</p><p class="stat-value">${compact(Math.round(lifetime.w))} kg</p><p class="text-xs text-muted">${d.bills.length} month(s)</p></div>
       <div class="card card-pad"><p class="stat-label">Bought, all time</p><p class="stat-value">Rs ${compact(lifetime.t)}</p></div>
       <div class="card card-pad hidden lg:block"><p class="stat-label">Commission earned</p><p class="stat-value">Rs ${compact(lifetime.c)}</p></div>
@@ -90,16 +91,18 @@ import App from '../layouts/App.astro';
         ${khaataSection()}
         <div class="card-pad pb-2 flex justify-between items-center">
           <div><h2 class="font-semibold">Outstanding advance (ایڈوانس)</h2><p class="text-xs text-muted">Separate from the monthly bill · how it went up and down</p></div>
-          ${can('manager') ? '<button class="btn-ghost" id="adv">Add / recover</button>' : ''}
+          ${can('manager') ? `<div class="flex flex-wrap justify-end gap-2">
+            ${d.position.last_bill?.status === 'open' ? `<a class="btn-ghost" href="/bill?id=${d.position.last_bill.id}&cut=1">Cut from ${monthShort(d.position.last_bill.month)} bill</a>` : ''}
+            <button class="btn-ghost" id="adv">Give / paid back</button></div>` : ''}
         </div>
         <div class="overflow-x-auto max-h-80"><table class="tbl">
-          <thead><tr><th>Date</th><th>What</th><th class="text-right">Amount</th><th class="text-right">Outstanding after</th><th></th></tr></thead>
+          <thead><tr><th>Date</th><th>What</th><th class="text-right">Amount</th><th class="text-right">Left after</th></tr></thead>
           <tbody>${d.advances.slice().reverse().map((a: any) => `<tr>
             <td class="whitespace-nowrap">${a.on_date}</td>
             <td>${ADV_KIND[a.kind] || esc(a.kind)}${a.bill_month ? ` <a class="text-brand" href="/bill?id=${a.bill_id}">${monthShort(a.bill_month)}</a>` : ''}
-              ${a.note || a.by_name ? `<span class="block text-xs text-muted">${esc(a.note || '')}${a.note && a.by_name ? ' · ' : ''}${a.by_name ? 'by ' + esc(a.by_name) : ''}</span>` : ''}</td>
-            <td class="num ${a.amount < 0 ? 'neg' : ''}">${rsSigned(a.amount)}</td><td class="num font-medium">${rs(a.running)}</td>
-            <td class="text-right">${can('owner') && a.kind !== 'bill_cut' && a.kind !== 'written_off' ? `<button class="text-xs text-muted hover:text-bad" data-del-adv="${a.id}">Delete</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-6">No advance.</td></tr>'}</tbody>
+              ${a.note || a.by_name ? `<span class="block text-xs text-muted">${esc(a.note || '')}${a.note && a.by_name ? ' · ' : ''}${a.by_name ? 'by ' + esc(a.by_name) : ''}</span>` : ''}
+              <span class="block">${can('manager') && a.kind !== 'bill_cut' && a.kind !== 'written_off' ? `<button class="text-xs text-brand hover:underline mr-3 py-1" data-edit-adv="${a.id}">Edit</button>` : ''}${can('owner') && a.kind !== 'bill_cut' && a.kind !== 'written_off' ? `<button class="text-xs text-muted hover:text-bad" data-del-adv="${a.id}">Delete</button>` : ''}</span></td>
+            <td class="num whitespace-nowrap ${a.amount < 0 ? 'neg' : ''}">${rsSigned(a.amount)}</td><td class="num whitespace-nowrap font-medium">${rs(a.running)}</td></tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-6">No advance.</td></tr>'}</tbody>
         </table></div>
       </section>
       <section class="card overflow-hidden">
@@ -261,15 +264,18 @@ import App from '../layouts/App.astro';
       await busy(btn, async () => { await save('DELETE', `/advances/${btn.dataset.delAdv}`, undefined, `${who()}: delete an advance entry`); toast('Deleted'); load(); });
     }
     if (btn.id === 'adv') {
-      const v = await dialog('Advance', `
-        <div><label class="label">What happened</label><select name="kind" class="input"><option value="given">Gave advance to supplier</option><option value="recovered">Supplier paid advance back</option><option value="opening">Advance from before (opening)</option></select></div>
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="label">Amount (Rs)</label><input name="amount" type="number" min="1" class="input" required /></div>
-          <div><label class="label">Date</label><input name="on_date" type="date" class="input" value="${today()}" required /></div>
-        </div>
-        <div><label class="label">Note (optional)</label><input name="note" class="input" /></div>`);
-      if (v) await busy(btn, async () => {
-        const r = await save('POST', `/suppliers/${id}/advances`, { kind: v.kind, amount: Number(v.amount), on_date: v.on_date, note: v.note || null }, `${who()}: advance ${v.kind} ${v.amount}`);
+      await busy(btn, async () => {
+        const r = await advanceDialog(d.supplier, d.position.advance);
+        if (!r) return;
+        if (!r.queued) toast('Saved');
+        load();
+      });
+    }
+    if (btn.dataset.editAdv) {
+      const a = d.advances.find((x: any) => x.id === Number(btn.dataset.editAdv));
+      if (a) await busy(btn, async () => {
+        const r = await advanceDialog(d.supplier, d.position.advance, a);
+        if (!r) return;
         if (!r.queued) toast('Saved');
         load();
       });

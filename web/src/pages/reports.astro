@@ -154,7 +154,7 @@ import App from '../layouts/App.astro';
           <td class="num font-semibold ${r.balance < 0 ? 'neg' : 'pos'}">${rsSigned(r.balance)}</td><td class="text-muted">${r.balance > 0 ? 'Shop owes supplier' : r.balance < 0 ? 'Supplier owes shop' : ''}</td>
           <td class="num">${num(r.advance)}</td><td>${r.last_month ? monthName(r.last_month) + (r.last_status === 'open' ? ' <span class="chip bg-good/10 text-good">open</span>' : '') : ''}</td></tr>`).join('')}</tbody>
       </table></div>
-      <p class="text-xs text-muted">Balance is the latest bill's final total (or what was carried after closing it). Open bills still change as days are entered.</p>`;
+      <p class="text-xs text-muted">Balance is the latest bill's final total less any advance already cut from it (or what was carried after closing it). Open bills still change as days are entered.</p>`;
   }
 
   // ---------- Changes (edit log, online only) ----------

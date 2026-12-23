@@ -21,7 +21,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 import db
-from billing import bill_summaries, load_bill
+from billing import balance_of, bill_summaries, load_bill
 from routes_investors import get_investor
 from routes_suppliers import get_supplier
 from security import current_user, require
@@ -151,7 +151,7 @@ def _summary_workbook(conn) -> bytes:
     rows = []
     for s in sups:
         last = latest.get(s["id"])
-        bal = 0 if not last else (last["carried"] or 0) if last["status"] == "closed" else last["final"]
+        bal = balance_of(last)
         rows.append([s["name"], s.get("name_ur") or "", s["flower_name"] or "", "Yes" if s["active"] else "No",
                      bal, "Shop owes supplier" if bal > 0 else "Supplier owes shop" if bal < 0 else "Settled",
                      adv.get(s["id"], 0), count.get(s["id"], 0),
@@ -246,6 +246,8 @@ def _month_workbook(conn, month: date) -> bytes:
             panel.append(("Owed from last month" if b["opening_due"] > 0 else "Due to supplier from last month", abs(b["opening_due"])))
         panel += [("Final (+ shop owes supplier, − supplier owes shop)", t["final"]),
                   ("Advance outstanding", b["advance_balance"])]
+        if b["status"] == "open" and st["advance_cut"]:
+            panel.append(("Cut from advance", st["advance_cut"]))
         if b["status"] == "closed":
             panel += [("Paid cash", st["paid_cash"]), ("Cut from advance", st["advance_cut"]), ("Carried to next month", st["carried"])]
         for k, v in panel:

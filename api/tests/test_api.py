@@ -303,6 +303,57 @@ def test_advance_cut_limit(client, flower):
     assert client.post(f"/bills/{bid}/close", json={"advance_cut": 9000}).status_code == 200
 
 
+def test_advance_cut_on_open_bill(client, flower):
+    sid = client.post("/suppliers", json={"name": "Open Cut", "flower_id": flower["id"]}).json()["id"]
+    client.post(f"/suppliers/{sid}/advances", json={"on_date": "2025-04-01", "amount": 5000, "kind": "given"})
+    bid = client.post("/bills", json={"supplier_id": sid, "month": "2025-04"}).json()["id"]
+    client.put(f"/bills/{bid}/days/5", json={"weight": 100, "rate": 100})        # final 9,000
+    b = client.put(f"/bills/{bid}/advance-cut", json={"amount": 2000}).json()
+    assert b["status"] == "open" and b["totals"]["final"] == 9000                # like the paper: not taken off the final
+    assert b["advance_balance"] == b["advance_outstanding"] == 3000
+    pos = client.get(f"/suppliers/{sid}").json()["position"]
+    assert pos["advance"] == 3000 and pos["balance"] == 7000                     # cut once, not owed twice
+    row = next(r for r in client.get("/reports/balances").json()["rows"] if r["supplier_id"] == sid)
+    assert row["advance"] == 3000 and row["balance"] == 7000
+
+    # Changing the cut replaces it; the limit counts the earlier cut as put back.
+    assert client.put(f"/bills/{bid}/advance-cut", json={"amount": 5001}).status_code == 400
+    assert client.put(f"/bills/{bid}/advance-cut", json={"amount": 5000}).json()["advance_outstanding"] == 0
+    assert client.put(f"/bills/{bid}/advance-cut", json={"amount": 0}).json()["advance_outstanding"] == 5000
+    client.put(f"/bills/{bid}/advance-cut", json={"amount": 2000})
+    # Closing sends the whole cut again: still one entry.
+    b = client.post(f"/bills/{bid}/close", json={"advance_cut": 2000, "paid_cash": 6000}).json()
+    assert b["settlement"]["carried"] == 1000 and b["advance_outstanding"] == 3000
+    assert [a["kind"] for a in client.get(f"/suppliers/{sid}").json()["advances"]] == ["given", "bill_cut"]
+    assert client.put(f"/bills/{bid}/advance-cut", json={"amount": 1}).status_code == 400   # closed
+
+
+def test_cut_uses_what_is_outstanding_now(client, flower):
+    sid = client.post("/suppliers", json={"name": "Late Advance", "flower_id": flower["id"]}).json()["id"]
+    bid = client.post("/bills", json={"supplier_id": sid, "month": "2025-04"}).json()["id"]
+    client.put(f"/bills/{bid}/days/5", json={"weight": 100, "rate": 100})
+    client.post(f"/suppliers/{sid}/advances", json={"on_date": "2025-05-10", "amount": 5000, "kind": "given"})
+    b = client.put(f"/bills/{bid}/advance-cut", json={"amount": 3000}).json()    # given after the month ended
+    assert b["advance_outstanding"] == 2000 and b["advance_balance"] == 0
+    assert [a["running"] for a in client.get(f"/suppliers/{sid}").json()["advances"]] == [5000, 2000]
+    client.post(f"/suppliers/{sid}/advances", json={"on_date": "2025-05-11", "amount": 2000, "kind": "recovered"})
+    assert client.put(f"/bills/{bid}/advance-cut", json={"amount": 3001}).status_code == 400   # paid back since
+
+
+def test_correct_an_advance_entry(client, flower):
+    sid = client.post("/suppliers", json={"name": "Fix Advance", "flower_id": flower["id"]}).json()["id"]
+    a = client.post(f"/suppliers/{sid}/advances", json={"on_date": "2025-04-01", "amount": 50000, "kind": "given"}).json()
+    fixed = {"on_date": "2025-04-02", "amount": 5000, "kind": "given", "note": "typed wrong"}
+    r = client.patch(f"/advances/{a['id']}", json=fixed).json()
+    assert r["amount"] == 5000 and r["balance"] == 5000 and r["note"] == "typed wrong"
+    assert client.patch(f"/advances/{a['id']}", json={**fixed, "amount": 0}).status_code == 422
+    bid = client.post("/bills", json={"supplier_id": sid, "month": "2025-04"}).json()["id"]
+    client.put(f"/bills/{bid}/days/5", json={"weight": 100, "rate": 100})
+    client.put(f"/bills/{bid}/advance-cut", json={"amount": 1000})
+    cut = client.get(f"/suppliers/{sid}").json()["advances"][-1]
+    assert client.patch(f"/advances/{cut['id']}", json=fixed).status_code == 400
+
+
 def test_khaata_close_renew_reopen(client, flower):
     r = client.post("/suppliers", json={"name": "Khaata Close Test", "flower_id": flower["id"]})
     assert r.status_code == 200, r.text

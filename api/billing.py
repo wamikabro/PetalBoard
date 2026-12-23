@@ -84,6 +84,16 @@ def advance_balance(conn, supplier_id: int, upto: date | None = None) -> int:
     return int(conn.execute(q, args).fetchone()["b"])
 
 
+def balance_of(last: dict | None) -> int:
+    """Where a supplier stands after their latest bill (a bill summary): what was carried once it is closed;
+    while open, the final less what was already cut from it for the advance."""
+    if last is None:
+        return 0
+    if last["status"] == "closed":
+        return last["carried"] or 0
+    return last["final"] - (last["advance_cut"] or 0)
+
+
 def load_bill(conn, bill_id: int) -> dict:
     """A bill with its days, kharcha, totals, warnings and what is needed to print it."""
     bill = conn.execute(
@@ -180,7 +190,8 @@ def load_bill(conn, bill_id: int) -> dict:
             "paid_cash": bill["paid_cash"], "advance_cut": bill["advance_cut"], "carried": bill["carried"],
             "closed_at": bill["closed_at"].isoformat() if bill["closed_at"] else None,
         },
-        "advance_balance": advance_balance(conn, supplier_id, month_end),
+        "advance_balance": advance_balance(conn, supplier_id, month_end),   # at the end of the bill's month (printed)
+        "advance_outstanding": advance_balance(conn, supplier_id),          # now, every entry counted
         "days": rows,
         "totals": t,
         "warnings": warnings,

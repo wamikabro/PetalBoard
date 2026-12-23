@@ -17,12 +17,14 @@ import App from '../layouts/App.astro';
     </div>
   </div>
   <p class="no-print text-xs text-muted mb-4">🖨 <b>Print</b> makes a PDF with <b>only the numbers</b> (not the form design), one bill per page, to print on your blank bills. If they land off the boxes, move them in <b>Print position</b>. <b>With design / PDF</b> prints the full form; choose “Save as PDF” there to get one PDF.</p>
+  <div id="parts"></div>
   <div id="sheets" class="space-y-8 print:space-y-0"><p class="text-muted text-sm">Loading…</p></div>
 </App>
 
 <script>
   import { api } from '../lib/api';
   import { printBills, adjustPrintPosition, applyPrintCalibration } from '../lib/blankprint';
+  import { onPartsChange, partsHtml } from '../lib/billprefs';
   import { billSheetHtml } from '../lib/billsheet';
   import { esc, monthName } from '../lib/format';
   import { qp, busy } from '../lib/ui';
@@ -62,6 +64,8 @@ import App from '../layouts/App.astro';
       box.innerHTML = `<p class="text-bad">${esc(e.message)}</p>`;
     }
   })();
+  document.getElementById('parts')!.innerHTML = partsHtml();
+  onPartsChange(() => { if (settings && full.length) render(); });
   document.getElementById('which')!.addEventListener('change', render);
   const printBtn = document.getElementById('print') as HTMLButtonElement;
   printBtn.addEventListener('click', () => busy(printBtn, () => printBills(shown)));

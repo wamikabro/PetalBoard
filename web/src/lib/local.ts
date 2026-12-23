@@ -197,6 +197,7 @@ function loadBill(d: Data, id: number) {
     status: bill.status,
     settlement: { paid_cash: num(bill.paid_cash), advance_cut: num(bill.advance_cut), carried: num(bill.carried), closed_at: bill.closed_at ?? null },
     advance_balance: advanceBalance(d, bill.supplier_id, dateOf(bill.month, n)),
+    advance_outstanding: advanceBalance(d, bill.supplier_id),
     days: rows,
     totals: t,
     warnings,
@@ -506,7 +507,7 @@ function balances(d: Data) {
   for (const b of bills) if (!latest.has(b.supplier_id)) latest.set(b.supplier_id, b);
   const rows = [...d.suppliers.values()].sort((a, b) => byName(a.name, b.name)).map((s) => {
     const last = latest.get(s.id);
-    const bal = !last ? 0 : last.status === 'closed' ? (last.carried || 0) : last.final;
+    const bal = balanceOf(last);
     return { supplier_id: s.id, name: s.name, active: s.active, balance: bal, advance: adv.get(s.id) || 0,
       last_month: last ? last.month : null, last_status: last ? last.status : null };
   });
@@ -522,6 +523,10 @@ function balances(d: Data) {
 
 // ---------- settings, suppliers, investors (api/routes_suppliers.py, api/routes_investors.py) ----------
 
+/** Order rows were made in. Rows waiting on this device (negative ids) come after the server's, in the order
+ *  they were added: the list already has them that way and sort() keeps ties in place. */
+const madeOrder = (id: number) => (id > 0 ? id : Infinity);
+const byMade = (a: any, b: any) => (madeOrder(a.id) === madeOrder(b.id) ? 0 : madeOrder(a.id) - madeOrder(b.id));
 const strip = ({ _key, _pending, ...row }: any) => row;
 const userName = (d: Data, id: any) => (id == null ? null : (d.t.users || []).find((u) => u.id === id)?.display_name ?? null);
 const FAR = '9999-12-01';
@@ -538,7 +543,8 @@ function latestBills(d: Data): Map<number, any> {
   for (const b of summaries(d, d.bills)) if (!latest.has(b.supplier_id)) latest.set(b.supplier_id, b);
   return latest;
 }
-const balanceOf = (last: any) => (last == null ? 0 : last.status === 'closed' ? (last.carried || 0) : last.final);
+/** What was carried once closed; while open, the final less what was already cut for the advance. */
+const balanceOf = (last: any) => (last == null ? 0 : last.status === 'closed' ? (last.carried || 0) : last.final - (last.advance_cut || 0));
 
 function supplierList(d: Data, includeInactive: boolean) {
   const latest = latestBills(d);
@@ -642,7 +648,7 @@ function supplierPage(d: Data, id: number) {
   });
   let running = 0;
   const advances = (d.t.advances || []).filter((a) => a.supplier_id === id)
-    .sort((a, b) => byName(a.on_date, b.on_date) || a.id - b.id)
+    .sort((a, b) => byName(a.on_date, b.on_date) || byMade(a, b))
     .map((a) => {
       running += Number(a.amount);
       const bm = a.bill_id != null ? billMonth.get(a.bill_id) : null;
@@ -962,10 +968,12 @@ class Writer {
       return this.insert('advances', { id: this.newId(it.temp_id), supplier_id: id(), on_date: b.on_date, amount: signed,
         kind: b.kind, bill_id: null, note: b.note ?? null, created_by: this.ctx.userId });
     }
+    if (is('PATCH', /^\/advances\/(-?\d+)$/)) {
+      const signed = ['given', 'opening'].includes(b.kind) ? Number(b.amount) : -Number(b.amount);
+      return this.update('advances', this.ownAdvance(id()), { on_date: b.on_date, amount: signed, kind: b.kind, note: b.note ?? null });
+    }
     if (is('DELETE', /^\/advances\/(-?\d+)$/)) {
-      const a = this.find('advances', id());
-      if (a.kind === 'bill_cut') refuse('This was cut from a bill. Reopen that bill instead.');
-      if (a.kind === 'written_off') refuse('This was written off when the khaata was closed. Reopen the khaata instead.');
+      const a = this.ownAdvance(id());
       return this.remove('advances', (x) => x === a);
     }
     if (is('POST', /^\/suppliers\/(-?\d+)\/khaata\/close$/)) return this.khaataClose(id(), b, it);
@@ -1000,6 +1008,11 @@ class Writer {
     }
     if (is('DELETE', /^\/kharcha\/(-?\d+)$/)) return this.kharchaDel({ kind: 'kharcha_del', id: id() });
     if (is('DELETE', /^\/kharcha\/by-client\/(.+)$/)) return this.kharchaDel({ kind: 'kharcha_del', client_id: decodeURIComponent(m![1]) });
+    if (is('PUT', /^\/bills\/(-?\d+)\/advance-cut$/)) {
+      const bill = this.openBill(id()), cut = Number(b.amount || 0);
+      this.putAdvanceCut(bill, loadBill(this.data(), bill.id), cut);
+      return this.update('bills', bill, { advance_cut: cut || null });
+    }
     if (is('POST', /^\/bills\/(-?\d+)\/close$/)) return this.closeBill(id(), b);
     if (is('POST', /^\/bills\/(-?\d+)\/reopen$/)) return this.reopenBill(id());
     if (is('POST', /^\/investors$/)) {
@@ -1065,24 +1078,41 @@ class Writer {
     if (worst + pct > 100) refuse(`Shares in this khaata would add up to more than 100% (${worst + pct}%)`);
   }
 
-  closeBill(id: number, b: any) {
-    const bill = this.openBill(id);
-    const loaded = loadBill(this.data(), id);
-    const final = loaded.totals.final, cut = Number(b.advance_cut || 0), paid = Number(b.paid_cash || 0);
-    const out = loaded.advance_balance;
+  /** An advance entry typed by hand (cuts and write-offs change on their bill or khaata). */
+  ownAdvance(id: number) {
+    const a = this.find('advances', id);
+    if (a.kind === 'bill_cut') refuse('This was cut from a bill. Change the cut on that bill instead.');
+    if (a.kind === 'written_off') refuse('This was written off when the khaata was closed. Reopen the khaata instead.');
+    return a;
+  }
+
+  /** `cut` becomes the bill's whole advance cut, replacing an earlier one (routes_bills.py _put_advance_cut). */
+  putAdvanceCut(bill: any, loaded: any, cut: number) {
+    const final = loaded.totals.final, out = loaded.advance_outstanding + Number(bill.advance_cut || 0);
     if (cut > 0 && cut > Math.max(0, Math.min(out, final))) {
       if (out <= 0) refuse('Nothing can be cut: this supplier has no advance outstanding.');
       if (final <= 0) refuse(`Nothing can be cut: this bill leaves nothing for the supplier (final Rs ${fmt(final)}).`);
       if (cut > out) refuse(`Only Rs ${fmt(out)} is outstanding, so no more than that can be cut.`);
       refuse(`This bill leaves Rs ${fmt(final)} for the supplier, so no more than that can be cut.`);
     }
+    this.remove('advances', (a) => a.bill_id === bill.id && a.kind === 'bill_cut');
+    if (!cut) return;
+    let on = dateOf(bill.month, daysIn(bill.month));
+    if (cut > 0 && advanceBalance(this.data(), bill.supplier_id, on) < cut) {
+      for (const a of this.rows('advances')) if (a.supplier_id === bill.supplier_id && Number(a.amount) > 0 && a.on_date > on) on = a.on_date;
+    }
+    this.insert('advances', { id: this.tmp--, supplier_id: bill.supplier_id, on_date: on,
+      amount: -cut, kind: 'bill_cut', bill_id: bill.id, created_by: this.ctx.userId, note: `From the ${MONTH_NAME(bill.month)} bill` });
+  }
+
+  closeBill(id: number, b: any) {
+    const bill = this.openBill(id);
+    const loaded = loadBill(this.data(), id);
+    const final = loaded.totals.final, cut = Number(b.advance_cut || 0), paid = Number(b.paid_cash || 0);
+    this.putAdvanceCut(bill, loaded, cut);
     const carried = final - paid - cut;
     const closed = this.update('bills', bill, { status: 'closed', paid_cash: paid, advance_cut: cut, carried,
       closed_at: this.ctx.now, closed_by: this.ctx.userId, note: b.note ?? bill.note });
-    if (cut) {
-      this.insert('advances', { id: this.tmp--, supplier_id: bill.supplier_id, on_date: dateOf(bill.month, daysIn(bill.month)),
-        amount: -cut, kind: 'bill_cut', bill_id: id, created_by: this.ctx.userId, note: `From the ${MONTH_NAME(bill.month)} bill` });
-    }
     this.syncNextOpening(closed, carried);
   }
 

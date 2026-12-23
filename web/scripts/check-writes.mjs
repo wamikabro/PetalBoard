@@ -162,6 +162,27 @@ ids = new Map([...ids, ...await scenario('edit and close a month with an advance
   paths: [`/bills/${X.id}`, `/suppliers/${X.supplier_id}`, `/bills?month=${lastMonth.slice(0, 7)}`, '/reports/balances', '/suppliers'],
 }))]);
 
+// An open bill of a supplier made here: cut, change the cut, correct the advance, close with the cut.
+const lateAdv = temp(), cutS = temp(), cutB = temp();
+ids = new Map([...ids, ...await scenario('cut the advance on an open bill, correct an entry', () => ({
+  items: [
+    { kind: 'request', method: 'POST', path: '/suppliers', body: { name: 'Check Cut', flower_id: flower.id, commission_pct: 10 }, temp_id: cutS },
+    { kind: 'daily', date: `${NEXT}-03`, temp_bill: cutB, row: { supplier_id: cutS, weight: 100, rate: 100, note: null, made_at: madeAt(), base: null } },
+    { kind: 'request', method: 'PUT', path: `/bills/${cutB}/advance-cut`, body: { amount: 100 } },
+    { kind: 'request', method: 'POST', path: `/suppliers/${cutS}/advances`, body: { on_date: `${AFTER}-05`, amount: 60000, kind: 'given', note: null }, temp_id: lateAdv },
+    { kind: 'request', method: 'PATCH', path: `/advances/${lateAdv}`, body: { on_date: `${AFTER}-06`, amount: 6000, kind: 'given', note: 'fixed' } },
+    { kind: 'request', method: 'PUT', path: `/bills/${cutB}/advance-cut`, body: { amount: 6001 } },
+    { kind: 'request', method: 'PUT', path: `/bills/${cutB}/advance-cut`, body: { amount: 4000 } },
+    { kind: 'request', method: 'PUT', path: `/bills/${cutB}/advance-cut`, body: { amount: 2500 } },
+  ],
+  expectRefused: [2, 5],
+  paths: [`/bills/${cutB}`, `/suppliers/${cutS}`, '/suppliers', '/reports/balances', `/bills?month=${NEXT}`],
+}))]);
+ids = new Map([...ids, ...await scenario('close a bill that already has a cut', () => ({
+  items: [{ kind: 'request', method: 'POST', path: `/bills/${ids.get(cutB)}/close`, body: { paid_cash: 1000, advance_cut: 3000 } }],
+  paths: [`/bills/${ids.get(cutB)}`, `/suppliers/${ids.get(cutS)}`, '/reports/balances'],
+}))]);
+
 const startTemps = {};
 ids = new Map([...ids, ...await scenario('start the next month', (T) => {
   const have = new Set(T.bills.filter((b) => b.month === `${NEXT}-01`).map((b) => b.supplier_id));

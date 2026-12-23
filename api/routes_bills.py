@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 import db
-from billing import as_num, bill_summaries, day_amount, days_in, load_bill, month_start
+from billing import advance_balance, as_num, bill_summaries, day_amount, days_in, load_bill, month_start
 from security import current_user, require
 from util import get_or_404, insert_row
 
@@ -250,6 +250,42 @@ def check_advance_cut(cut: int, outstanding: int, final: int) -> None:
     raise HTTPException(400, f"This bill leaves Rs {final:,} for the supplier, so no more than that can be cut.")
 
 
+def _put_advance_cut(conn, bill: dict, loaded: dict, cut: int, user_id: int) -> None:
+    """Make `cut` the bill's whole advance cut (replacing an earlier one) in the supplier's advance history."""
+    if cut > 0:
+        # What is outstanding now, whatever the entries' dates, with this bill's earlier cut put back.
+        check_advance_cut(cut, loaded["advance_outstanding"] + (bill["advance_cut"] or 0), loaded["totals"]["final"])
+    conn.execute("DELETE FROM advances WHERE bill_id = %s AND kind = 'bill_cut'", (bill["id"],))
+    if not cut:
+        return
+    # Dated the last day of the month; if the advance was only given after that, the day it was given.
+    on_date = date(bill["month"].year, bill["month"].month, days_in(bill["month"]))
+    if cut > 0 and advance_balance(conn, bill["supplier_id"], on_date) < cut:
+        last = conn.execute("SELECT max(on_date) AS d FROM advances WHERE supplier_id = %s AND amount > 0",
+                            (bill["supplier_id"],)).fetchone()["d"]
+        on_date = max(on_date, last)
+    insert_row(conn, "advances", {
+        "supplier_id": bill["supplier_id"], "on_date": on_date, "amount": -cut,
+        "kind": "bill_cut", "bill_id": bill["id"], "created_by": user_id,
+        "note": f"From the {bill['month']:%B %Y} bill",
+    })
+
+
+class AdvanceCutIn(BaseModel):
+    amount: int = Field(ge=0, description="The bill's whole cut; 0 removes it")
+
+
+@router.put("/bills/{bill_id}/advance-cut")
+def set_advance_cut(bill_id: int, body: AdvanceCutIn, user: dict = Depends(require("manager"))):
+    """Cut part of the advance from a bill that is still open. The bill's final stays as it is (like the paper);
+    the supplier is owed final - cut and the outstanding advance goes down straight away."""
+    with db.transaction(user["id"]) as conn:
+        bill = _open_bill(conn, bill_id)
+        _put_advance_cut(conn, bill, load_bill(conn, bill_id), body.amount, user["id"])
+        conn.execute("UPDATE bills SET advance_cut = %s WHERE id = %s", (body.amount or None, bill_id))
+        return load_bill(conn, bill_id)
+
+
 def _sync_next_opening(conn, bill: dict, carried: int | None) -> None:
     nxt = conn.execute(
         "SELECT id, status FROM bills WHERE supplier_id = %s AND month > %s ORDER BY month LIMIT 1",
@@ -265,21 +301,13 @@ def close_bill(bill_id: int, body: CloseIn, user: dict = Depends(require("manage
         bill = _open_bill(conn, bill_id)
         loaded = load_bill(conn, bill_id)
         final = loaded["totals"]["final"]
-        if body.advance_cut > 0:
-            check_advance_cut(body.advance_cut, loaded["advance_balance"], final)
+        _put_advance_cut(conn, bill, loaded, body.advance_cut, user["id"])
         carried = final - body.paid_cash - body.advance_cut
         conn.execute(
             """UPDATE bills SET status = 'closed', paid_cash = %s, advance_cut = %s, carried = %s,
                closed_at = now(), closed_by = %s, note = coalesce(%s, note) WHERE id = %s""",
             (body.paid_cash, body.advance_cut, carried, user["id"], body.note, bill_id),
         )
-        if body.advance_cut:
-            last_day = date(bill["month"].year, bill["month"].month, days_in(bill["month"]))
-            insert_row(conn, "advances", {
-                "supplier_id": bill["supplier_id"], "on_date": last_day, "amount": -body.advance_cut,
-                "kind": "bill_cut", "bill_id": bill_id, "created_by": user["id"],
-                "note": f"From the {bill['month']:%B %Y} bill",
-            })
         _sync_next_opening(conn, bill, carried)
         return load_bill(conn, bill_id)
 

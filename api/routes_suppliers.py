@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 import db
-from billing import advance_balance, as_num, bill_summaries
+from billing import advance_balance, as_num, balance_of, bill_summaries
 from security import ROLE_RANK, current_user, require
 from util import get_or_404, insert_row, update_row
 
@@ -101,14 +101,8 @@ def _position(conn, supplier_id: int) -> dict:
     """Where the supplier stands now: the latest bill's balance and the advance."""
     latest = bill_summaries(conn, "b.supplier_id = %s", (supplier_id,))
     last = latest[0] if latest else None
-    if last is None:
-        balance = 0
-    elif last["status"] == "closed":
-        balance = last["carried"] or 0
-    else:
-        balance = last["final"]
     return {
-        "balance": balance,           # > 0: shop owes supplier, < 0: supplier owes shop
+        "balance": balance_of(last),           # > 0: shop owes supplier, < 0: supplier owes shop
         "advance": advance_balance(conn, supplier_id),
         "last_bill": last,
     }
@@ -136,12 +130,7 @@ def list_suppliers(include_inactive: bool = False, user: dict = Depends(current_
         r["commission_pct"] = as_num(r["commission_pct"])
         last = latest.get(r["id"])
         r["last_bill"] = last
-        if last is None:
-            r["balance"] = 0
-        elif last["status"] == "closed":
-            r["balance"] = last["carried"] or 0
-        else:
-            r["balance"] = last["final"]
+        r["balance"] = balance_of(last)
         r["advance"] = adv.get(r["id"], 0)
     return rows
 
@@ -300,14 +289,33 @@ def add_advance(supplier_id: int, body: AdvanceIn, user: dict = Depends(require(
     return row
 
 
+def _own_entry(conn, advance_id: int) -> dict:
+    """An advance entry typed by hand. Cuts and write-offs belong to a bill or a closed khaata and change there."""
+    row = get_or_404(conn, "advances", advance_id)
+    if row["kind"] == "bill_cut":
+        raise HTTPException(400, "This was cut from a bill. Change the cut on that bill instead.")
+    if row["kind"] == "written_off":
+        raise HTTPException(400, "This was written off when the khaata was closed. Reopen the khaata instead.")
+    return row
+
+
+@router.patch("/advances/{advance_id}")
+def change_advance(advance_id: int, body: AdvanceIn, user: dict = Depends(require("manager"))):
+    """Correct an entry that was typed wrong (the whole entry is sent)."""
+    with db.transaction(user["id"]) as conn:
+        cur = _own_entry(conn, advance_id)
+        signed = body.amount if body.kind in ("given", "opening") else -body.amount
+        row = conn.execute(
+            "UPDATE advances SET on_date = %s, amount = %s, kind = %s, note = %s WHERE id = %s RETURNING *",
+            (body.on_date, signed, body.kind, body.note, advance_id)).fetchone()
+        row["balance"] = advance_balance(conn, cur["supplier_id"])
+    return row
+
+
 @router.delete("/advances/{advance_id}")
 def delete_advance(advance_id: int, user: dict = Depends(require("owner"))):
     with db.transaction(user["id"]) as conn:
-        row = get_or_404(conn, "advances", advance_id)
-        if row["kind"] == "bill_cut":
-            raise HTTPException(400, "This was cut from a bill. Reopen that bill instead.")
-        if row["kind"] == "written_off":
-            raise HTTPException(400, "This was written off when the khaata was closed. Reopen the khaata instead.")
+        _own_entry(conn, advance_id)
         conn.execute("DELETE FROM advances WHERE id = %s", (advance_id,))
     return {"ok": True}
 

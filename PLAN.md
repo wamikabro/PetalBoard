@@ -247,6 +247,14 @@ Owner asked how a change log differs from backups and what it would cost in stor
 - [x] Off-site backup: dump without the log + only new log rows each night (`log/…json.gz`).
 - [x] Checked: 51 API tests, check-local 499/0 differ, check-writes 49/0 differ, `npm run build`, headless Chrome
       1366/390 px light and dark, no JS errors.
-- [ ] Deploy: back up the database, `deploy/push.sh` (runs migration 6), install `backup.sh`/`offsite.sh` as
+- [x] Deployed 2026-12-02 16:45 UTC (backup `pre-edit-log-20261202-1645.dump` first; row counts checked): `deploy/push.sh` (runs migration 6), install `backup.sh`/`offsite.sh` as
       `/usr/local/bin/petalboard-backup`/`-offsite`, run a backup by hand (log file appears in the bucket), then push
       to GitHub for the web app.
+
+## 8. Advance: cut, correct, hide on the bill (asked 2026-12-23)
+
+- [x] Cut from an open bill (bill page → Cut from this bill; supplier page → Cut from … bill); Close month starts from that cut.
+- [x] Correct an advance entry (supplier page → Edit). Give / paid back also from the bill page.
+- [x] Checkboxes for the left-side boxes on the bill and print pages, remembered on the device; Advance off by default.
+- [x] Checked: 54 API tests, check-local 499/0 differ, check-writes 57/0 differ, build, headless Chrome, box positions unchanged.
+- [ ] Deploy: `deploy/push.sh` first (new routes, no migration), then push to GitHub for the web app.

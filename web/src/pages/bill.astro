@@ -11,6 +11,8 @@ import App from '../layouts/App.astro';
   import { api, can } from '../lib/api';
   import { printBills, adjustPrintPosition, applyPrintCalibration, PRINT_NOTE } from '../lib/blankprint';
   applyPrintCalibration(); // so Ctrl+P also uses the saved print position
+  import { advanceDialog, cutFieldHtml, openForm, wireCut } from '../lib/advance';
+  import { onPartsChange, partsHtml } from '../lib/billprefs';
   import { billSheetHtml, type Bill, type Settings } from '../lib/billsheet';
   import { balanceWords, esc, kg, monthName, num, rs, rsSigned } from '../lib/format';
   import { busy, dialog, qp, setQuery, toast } from '../lib/ui';
@@ -46,8 +48,18 @@ import App from '../layouts/App.astro';
         ${line('Net amount', rs(t.net))}
         ${line('Kharcha', '− ' + rs(t.kharcha))}
         ${t.opening_due ? line(t.opening_due > 0 ? 'Owed from last month' : 'Due from last month', (t.opening_due > 0 ? '− ' : '+ ') + rs(Math.abs(t.opening_due))) : ''}
-        ${line('Advance outstanding', `${rs(bill.advance_balance)} <a class="text-xs text-brand font-normal ml-1" href="/supplier?id=${bill.supplier.id}#advance">history</a>`)}
+        ${bill.status === 'open' && st.advance_cut ? line('Cut for the advance', '− ' + rs(st.advance_cut)) + line('Left after the cut', rsSigned(t.final - st.advance_cut)) : ''}
       </dl>
+      <div class="rounded-lg border border-line p-3 space-y-2">
+        <div class="flex justify-between gap-3 text-sm"><span class="text-muted">Advance outstanding</span><b class="tabular-nums whitespace-nowrap">${rs(bill.advance_outstanding)}</b></div>
+        ${bill.advance_balance !== bill.advance_outstanding ? `<p class="text-xs text-muted">At the end of ${monthName(bill.month)} it was ${rs(bill.advance_balance)} (this is what the bill prints).</p>` : ''}
+        <div class="flex flex-wrap gap-2">
+          ${can('manager') && bill.status === 'open' ? `<button class="btn-ghost !py-1.5 text-sm" id="adv-cut">${st.advance_cut ? 'Change the cut' : 'Cut from this bill'}</button>` : ''}
+          ${can('manager') ? '<button class="btn-ghost !py-1.5 text-sm" id="adv-add">Give / paid back</button>' : ''}
+          <a class="btn-ghost !py-1.5 text-sm" href="/supplier?id=${bill.supplier.id}#advance">History / edit</a>
+        </div>
+        ${can('manager') && bill.status === 'closed' ? '<p class="text-xs text-muted">To change what was cut from this bill, reopen it first.</p>' : ''}
+      </div>
       ${bill.status === 'closed' ? `
       <div class="rounded-lg bg-sunken p-3 text-sm space-y-1">
         <p class="font-medium">Month closed</p>
@@ -123,11 +135,14 @@ import App from '../layouts/App.astro';
     <p class="text-xs text-muted no-print hidden sm:block">Everything saves on its own as you go. Several kharcha on one day show as 1250+200 on the bill; for the small letter written beside one, type it after the amount (1250B).</p>`;
   }
 
+  const drawSheet = () => { const el = page.querySelector('#sheet-form'); if (el) el.innerHTML = billSheetHtml(bill, settings); };
+  onPartsChange(drawSheet);
+
   /** Show a fresh copy of the bill from the server without redrawing the grid, so boxes still being typed in and the cursor stay put. */
   function applyBill() {
     const set = (sel: string, html: string) => { const el = page.querySelector(sel); if (el) el.innerHTML = html; };
     set('#warn-box', warnings());
-    set('#sheet', PRINT_NOTE + billSheetHtml(bill, settings));
+    drawSheet();
     set('#summary-box', summary());
     set('#grid-foot', footHtml());
     const locked = isLocked();
@@ -176,7 +191,7 @@ import App from '../layouts/App.astro';
 
     <div class="grid lg:grid-cols-[1fr_300px] gap-5 items-start">
       <div class="min-w-0">
-        <div class="${tab === 'paper' ? '' : 'hidden print:block'}" id="sheet">${PRINT_NOTE}${billSheetHtml(bill, settings)}</div>
+        <div class="${tab === 'paper' ? '' : 'hidden print:block'}" id="sheet">${PRINT_NOTE}${partsHtml()}<div id="sheet-form">${billSheetHtml(bill, settings)}</div></div>
         <div class="${tab === 'edit' ? '' : 'hidden'} no-print" id="edit-pane">${editGrid()}</div>
       </div>
       <div class="no-print lg:sticky lg:top-6" id="summary-box">${summary()}</div>
@@ -187,6 +202,11 @@ import App from '../layouts/App.astro';
     [bill, settings, nb] = await Promise.all([api(`/bills/${id}`), api('/settings'), api(`/bills/${id}/neighbours`)]);
     document.title = `${bill.supplier.name} · ${monthName(bill.month)} · PetalBoard`;
     render();
+    if (qp('cut')) { // from the supplier page: "Cut from … bill"
+      setQuery({ cut: null });
+      const b = page.querySelector<HTMLButtonElement>('#adv-cut');
+      if (b) cutDialog(b);
+    }
   }
 
   // ---- editing ----
@@ -372,7 +392,7 @@ import App from '../layouts/App.astro';
     if (btn.id === 'print-full') printBills([bill], true);
     if (btn.id === 'print-adjust') adjustPrintPosition([bill]);
     if (btn.id === 'reopen') {
-      const ok = await dialog('Reopen this bill?', '<p class="text-sm text-muted">The settlement is removed and next month\'s opening balance goes back to zero until you close it again.</p>', 'Reopen');
+      const ok = await dialog('Reopen this bill?', '<p class="text-sm text-muted">The settlement is removed (an advance cut goes back to the outstanding advance) and next month\'s opening balance goes back to zero until you close it again.</p>', 'Reopen');
       if (ok) await busy(btn, async () => {
         try { const r = await change('POST', `/bills/${id}/reopen`, undefined, 'reopen'); render(); if (!r.queued) toast('Bill reopened'); }
         catch (ex: any) { toast(ex.message, 'error'); }
@@ -392,18 +412,45 @@ import App from '../layouts/App.astro';
       });
     }
     if (btn.id === 'close') closeDialog(btn);
+    if (btn.id === 'adv-cut') cutDialog(btn);
+    if (btn.id === 'adv-add') await busy(btn, async () => {
+      const r = await advanceDialog(bill.supplier, bill.advance_outstanding);
+      if (!r) return;
+      bill = await api(`/bills/${id}`);
+      applyBill(); if (!r.queued) toast('Saved');
+    });
   });
+
+  /** Cut part of the advance from this open bill, without closing the month. */
+  async function cutDialog(btn: HTMLButtonElement) {
+    await queue; // let entries still saving finish, so the final total is up to date
+    const f = bill.totals.final, had = bill.settlement.advance_cut || 0;
+    const outstanding = bill.advance_outstanding + had; // the amount here is the bill's whole cut
+    const p = dialog('Cut advance from this bill', `
+      <p class="text-sm text-muted">Final total for ${monthName(bill.month)}: <b class="text-ink">${rsSigned(f)}</b> · ${balanceWords(f)}</p>
+      ${cutFieldHtml(outstanding, f, had)}
+      <p class="text-sm">Left on this bill after the cut: <b id="left" class="tabular-nums"></b></p>
+      <p class="text-sm">Advance outstanding after: <b id="after" class="tabular-nums"></b></p>`, 'Save cut');
+    const form = openForm();
+    wireCut(form, outstanding, f, (cut) => {
+      form.querySelector('#left')!.textContent = rsSigned(f - cut);
+      form.querySelector('#after')!.textContent = rs(outstanding - cut);
+    });
+    const v = await p;
+    if (!v || Number(v.cut || 0) === had) return;
+    await busy(btn, async () => {
+      const r = await change('PUT', `/bills/${id}/advance-cut`, { amount: Number(v.cut || 0) }, `advance cut ${v.cut || 0}`);
+      applyBill(); if (!r.queued) toast('Advance updated');
+    });
+  }
 
   async function closeDialog(btn: HTMLButtonElement) {
     await queue; // let entries still saving finish, so the final total is up to date
     const f = bill.totals.final;
     const owes = f >= 0;
-    const outstanding = bill.advance_balance;
-    // The most that can be cut: no more than is outstanding, no more than the bill leaves for the supplier.
-    const limit = Math.max(0, Math.min(outstanding, f));
-    const why = outstanding <= 0 ? 'this supplier has no advance outstanding'
-      : f <= 0 ? 'this bill leaves nothing for the supplier'
-      : limit === outstanding ? `only ${rs(outstanding)} is outstanding` : `the bill leaves ${rs(f)} for the supplier`;
+    // This bill's earlier cut (made while it was open) is put back first: the amount here is the whole cut.
+    const had = bill.settlement.advance_cut || 0;
+    const outstanding = bill.advance_outstanding + had;
     const html = `
       <div class="rounded-lg bg-sunken p-3">
         <p class="text-sm text-muted">Final total for ${monthName(bill.month)}</p>
@@ -412,62 +459,20 @@ import App from '../layouts/App.astro';
       </div>
       <div><label class="label">${owes ? 'Cash paid to supplier now' : 'Cash received from supplier now'} (Rs)</label>
         <input name="cash" type="number" min="0" class="input" value="0" data-calc /></div>
-      ${owes ? `<div>
-        <label class="label">Cut from the outstanding advance (Rs) · outstanding ${rs(outstanding)}</label>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 mb-1.5" role="group" aria-label="How much to cut">
-          <button type="button" class="btn-ghost !py-1.5 !px-2 text-sm justify-center whitespace-nowrap" data-cut="0">None</button>
-          <button type="button" class="btn-ghost !py-1.5 !px-2 text-sm justify-center whitespace-nowrap" data-cut="${Math.floor(limit / 2)}" ${limit ? '' : 'disabled'}>50% · ${num(Math.floor(limit / 2))}</button>
-          <button type="button" class="btn-ghost !py-1.5 !px-2 text-sm justify-center whitespace-nowrap" data-cut="${limit}" ${limit ? '' : 'disabled'}>Full · ${num(limit)}</button>
-          <button type="button" class="btn-ghost !py-1.5 !px-2 text-sm justify-center whitespace-nowrap" data-cut="custom" ${limit ? '' : 'disabled'}>Custom</button>
-        </div>
-        <input name="cut" type="number" min="0" max="${limit}" step="1" class="input" value="0" data-calc ${limit ? '' : 'readonly'} />
-        <p class="text-xs mt-1 text-muted" id="cut-help">Up to ${rs(limit)}: ${why}.</p>
-      </div>` : `
+      ${owes ? cutFieldHtml(outstanding, f, had) : `
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="toadv" value="1" data-calc /> Move what is left into the supplier's advance</label>`}
       <p class="text-sm">Carried to next month: <b id="carry" class="tabular-nums"></b></p>
       <div><label class="label">Note (optional)</label><input name="note" class="input" /></div>`;
     const p = dialog('Close the month', html, 'Close month');
-    const form = document.body.lastElementChild!.querySelector('form') as HTMLFormElement;
-    const submit = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
-    const cutBox = form.querySelector<HTMLInputElement>('[name=cut]');
-    const calc = () => {
+    const form = openForm();
+    const calc = (cut = 0) => {
       const fd = new FormData(form);
       const cash = Number(fd.get('cash') || 0);
-      const cut = Number(fd.get('cut') || 0);
-      let carried: number;
-      if (owes) carried = f - cash - cut;
-      else carried = fd.get('toadv') ? 0 : f + cash;
+      const carried = owes ? f - cash - cut : fd.get('toadv') ? 0 : f + cash;
       form.querySelector('#carry')!.textContent = rsSigned(carried);
-      if (!cutBox) return;
-      // Over the limit: say why and do not allow closing.
-      const bad = cut > limit || cut < 0 || !Number.isInteger(cut);
-      const help = form.querySelector('#cut-help')!;
-      help.textContent = cut > limit ? `Too much: no more than ${rs(limit)} can be cut, because ${why}.`
-        : cut < 0 || !Number.isInteger(cut) ? 'Type a whole amount in rupees.'
-        : `Up to ${rs(limit)}: ${why}.`;
-      help.classList.toggle('text-bad', bad);
-      help.classList.toggle('text-muted', !bad);
-      cutBox.classList.toggle('!border-bad', bad);
-      submit.disabled = bad;
-      const mode = form.dataset.mode || '';
-      form.querySelectorAll<HTMLButtonElement>('[data-cut]').forEach((b) => {
-        const on = b.dataset.cut === 'custom' ? mode === 'custom' : mode !== 'custom' && Number(b.dataset.cut) === cut;
-        b.classList.toggle('bg-brand-soft', on);
-        b.classList.toggle('text-brand', on);
-      });
     };
-    form.addEventListener('click', (e) => {
-      const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-cut]');
-      if (!b || !cutBox) return;
-      const custom = b.dataset.cut === 'custom';
-      form.dataset.mode = custom ? 'custom' : '';
-      if (!custom) cutBox.value = b.dataset.cut!;
-      else { cutBox.focus(); cutBox.select(); }
-      calc();
-    });
-    cutBox?.addEventListener('input', () => { form.dataset.mode = 'custom'; });
-    form.addEventListener('input', calc);
-    calc();
+    if (owes) wireCut(form, outstanding, f, calc);
+    else { form.addEventListener('input', () => calc()); calc(); }
     const v = await p;
     if (!v) return;
     const cash = Number(v.cash || 0);
@@ -486,7 +491,7 @@ import App from '../layouts/App.astro';
     });
     if (!closed) return;
     // The cut paid the advance off: offer (never force) to close the khaata.
-    if (bill.status === 'closed' && body.advance_cut > 0 && bill.advance_balance === 0 && can('manager')) {
+    if (bill.status === 'closed' && body.advance_cut > 0 && bill.advance_outstanding === 0 && can('manager')) {
       const [y, m] = bill.month.split('-').map(Number);
       const monthEnd = `${bill.month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
       const k = await dialog('Outstanding is now 0', `

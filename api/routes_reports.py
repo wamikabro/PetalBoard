@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 import db
 import forecast
-from billing import as_num, bill_summaries, days_in, month_start, prev_month
+from billing import as_num, balance_of, bill_summaries, days_in, month_start, prev_month
 from security import current_user, require
 
 router = APIRouter(tags=["reports"])
@@ -184,7 +184,7 @@ def balances(user: dict = Depends(current_user)):
     rows = []
     for s in sups:
         last = latest.get(s["id"])
-        bal = 0 if not last else (last["carried"] or 0) if last["status"] == "closed" else last["final"]
+        bal = balance_of(last)
         rows.append({"supplier_id": s["id"], "name": s["name"], "active": s["active"], "balance": bal,
                      "advance": adv.get(s["id"], 0), "last_month": last["month"] if last else None,
                      "last_status": last["status"] if last else None})

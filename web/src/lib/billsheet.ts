@@ -6,6 +6,7 @@
 // maroon design with a printed نمبر). The script straightens the bent scan (rows evenly spaced, paper edges
 // straight), takes the top edge below the scan's white strip and the height at the same scale as the width,
 // then measures every line below on the result. Where the printer really puts them: lib/blankprint.ts PAPERS.
+import { shownParts, type Shown } from './billprefs';
 import { esc, kg, num } from './format';
 
 export const FORM_IMAGE = '/bill/empty-bill.jpg';
@@ -33,7 +34,8 @@ export type Bill = {
   totals: { total: number; commission: number; net: number; kharcha: number; opening_due: number; final: number;
             weight: number; days_supplied: number; avg_rate: number | null };
   settlement: { paid_cash: number | null; advance_cut: number | null; carried: number | null; closed_at: string | null };
-  advance_balance: number;
+  advance_balance: number;      // at the end of the bill's month: what the ایڈوانس box says
+  advance_outstanding: number;  // now
   warnings: string[];
   paper_totals: Record<string, number> | null;
 };
@@ -87,16 +89,17 @@ function kharchaSegs(d: Day, opening: number): Seg[] {
 /** Final total written the way the shop writes it: "2641/=" or "-23931". */
 const finalText = (v: number) => (v < 0 ? `-${num(-v)}` : `${num(v)}/=`);
 
-function settlementNote(bill: Bill): string {
+/** What happened to the final. The advance is only mentioned when it is chosen to be on the bill. */
+function settlementNote(bill: Bill, showAdvance: boolean): string {
   const st = bill.settlement;
   const bits: string[] = [];
   if (st.paid_cash) bits.push(st.paid_cash > 0 ? `Paid ${num(st.paid_cash)}` : `Received ${num(-st.paid_cash)}`);
-  if (st.advance_cut) bits.push(st.advance_cut > 0 ? `Advance cut ${num(st.advance_cut)}` : `To advance ${num(-st.advance_cut)}`);
+  if (st.advance_cut && showAdvance) bits.push(st.advance_cut > 0 ? `Advance cut ${num(st.advance_cut)}` : `To advance ${num(-st.advance_cut)}`);
   if (st.carried) bits.push(`Carried ${st.carried < 0 ? '-' : ''}${num(Math.abs(st.carried))}`);
-  return bits.join(' · ') || 'Settled';
+  return bits.join(' · ') || (bill.status === 'closed' ? 'Settled' : '');
 }
 
-export function billCells(bill: Bill): Cell[] {
+export function billCells(bill: Bill, show: Shown = shownParts()): Cell[] {
   const [y, m] = bill.month.split('-').map(Number);
   const daysInMonth = new Date(y, m, 0).getDate();
   const t = bill.totals;
@@ -129,16 +132,15 @@ export function billCells(bill: Bill): Cell[] {
   }
 
   const commission = bill.commission_pct > 0;
-  if (bill.advance_balance) cells.push(cell(BOX.advance, ink(num(bill.advance_balance))));
-  cells.push(cell(BOX.total, ink(num(t.total))));
-  if (commission) {
-    cells.push(cell(BOX.commission, ink(num(t.commission))));
-    cells.push(cell(BOX.net, ink(num(t.net))));
-  }
+  if (show.advance && bill.advance_balance) cells.push(cell(BOX.advance, ink(num(bill.advance_balance))));
+  if (show.total) cells.push(cell(BOX.total, ink(num(t.total))));
+  if (show.commission && commission) cells.push(cell(BOX.commission, ink(num(t.commission))));
+  if (show.net && commission) cells.push(cell(BOX.net, ink(num(t.net))));
   const kharchaAll = t.kharcha + Math.max(t.opening_due, 0);
-  if (kharchaAll) cells.push(cell(BOX.kharcha, ink(num(kharchaAll))));
-  cells.push(cell(BOX.final, ink(finalText(t.final), 'bs-big')));
-  if (bill.status === 'closed') cells.push(cell(BOX.settle, ink(settlementNote(bill), 'bs-small')));
+  if (show.kharcha && kharchaAll) cells.push(cell(BOX.kharcha, ink(num(kharchaAll))));
+  if (show.final) cells.push(cell(BOX.final, ink(finalText(t.final), 'bs-big')));
+  const note = show.note ? settlementNote(bill, show.advance) : '';
+  if (note) cells.push(cell(BOX.settle, ink(note, 'bs-small')));
   return cells;
 }
 
